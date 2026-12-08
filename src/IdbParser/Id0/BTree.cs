@@ -98,6 +98,18 @@ public sealed unsafe class BTree
 
     internal byte* GetPagePointer(uint number) => section.Pointer + (long)number * PageSize;
 
+    /// <summary>Stored bytes of any page, page 0 included.</summary>
+    internal ReadOnlySpan<byte> GetPageBytes(uint number)
+    {
+        if (number >= sectionPages)
+            Page.ThrowCorrupt(number, "page number outside the section");
+        return new ReadOnlySpan<byte>(GetPagePointer(number), PageSize);
+    }
+
+    /// <summary>Page 0 fields as stored.</summary>
+    public BTreeHeader Header => new(Version, FirstFreePage, PageSize, RootPage, RecordCount, PageCount,
+        section.GetSpan(Id0Writer.GetMagicOffset(Version) - 1, 1)[0]);
+
     public bool ContainsKey(scoped ReadOnlySpan<byte> key) => TryGetValue(key, out _);
 
     /// <summary>Point lookup without a cursor; allocates nothing.</summary>
@@ -172,7 +184,7 @@ public sealed unsafe class BTree
     /// <summary>Pages listed in the free-page directory, the directory page itself not counted.</summary>
     public int FreePageCount => GetFreePageList().Length;
 
-    private ReadOnlySpan<uint> GetFreePageList()
+    internal ReadOnlySpan<uint> GetFreePageList()
     {
         if (FirstFreePage == 0 || !format.HasFreeDirectory)
             return [];

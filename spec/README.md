@@ -458,7 +458,7 @@ wrote them; IDA 9.3 shows byte 0xCD of kernel32-v5.0 (idainfo 480) comment
 |---|---|---|
 | A key | address + 1 (LE word); key = export ordinal, or the address when the entry has no ordinal | [pidb] `analysis.py`, [rs] `id0/db.rs`, V:np_u (`A 0x1400019C0` = 0x1400019C1) |
 | S key | entry name, NUL-terminated | same, V:np_u (`wWinMainCRTStartup`) |
-| F key | forwarded symbol name | [rs] `id0/db.rs` |
+| F key | forwarded symbol name, no NUL | [rs] `id0/db.rs`, V:kernel32-v6.95 to v7.6 |
 | A -1 | entry count | V:np_u (1) |
 | I n | key (ordinal, or address when the entry has no ordinal) of the n-th entry, n from 1 to A -1, LE word | [rs] `id0/function.rs` (`I` tag), V:np_u (`I 1` = 0x1400019C0, the address key), V:kernel32-v5.0 (`I` values are the ordinal keys) |
 
@@ -571,6 +571,9 @@ The section is exactly `page count` x 0x2000 bytes, u32 0x04 is 3 and u32 0x0C
 is 0x800, and the bytes after the last flag word are zero, in every `VA*`
 sample (V:all 49, SectionLayoutTests).
 Words are 8 bytes in `IDA2` files even for 32-bit targets (V:gta3).
+The page count is the data end (last flag word, at least 0x2000) rounded up to
+a page, and ranges are stored in offset order, in both forms (V:all 54,
+SectionEncoderTests).
 
 ### `Va0` to `Va4` form (older)
 
@@ -642,6 +645,8 @@ word are zero; `non-empty` is 1 exactly when there are names (V:all 54,
 SectionLayoutTests). In `IDA2` files `count` is twice the number of names ([rs], V:Devil4
 42,459 names fit 43 pages). In `IDA1` files `count` is the number of names
 (V:kernel32-v5.0, kernel32-v6.3 .idb). The names themselves are in ID0.
+The page count is 1 + the pages the address array needs, also with no names
+(V:all 54, SectionEncoderTests).
 
 ## ID2: sparse flags
 

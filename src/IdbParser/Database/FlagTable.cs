@@ -72,6 +72,18 @@ public sealed class FlagTable
         }
     }
 
+    /// <summary>ID1 bytes after the last flag word (after the header page at least): zero in VA*, flag words past the last range in Va*.</summary>
+    public ReadOnlySpan<byte> Id1Tail
+    {
+        get
+        {
+            if (id1 is null)
+                return default;
+            long end = Math.Min(Math.Max(Id1DataEnd, PageSize), id1.Length);
+            return id1.GetSpan(end, checked((int)(id1.Length - end)));
+        }
+    }
+
     /// <summary>ID2 range lists and decoded length; null without an ID2 section. Parsed on first use.</summary>
     public Id2Layout? Id2Layout
     {
