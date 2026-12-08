@@ -35,10 +35,15 @@
 #   undef EA [COUNT]    make the item at EA (or COUNT bytes) unexplored
 #   opnum EA N TYPE     set operand N of the instruction at EA to TYPE (num, hex, dec, oct, bin, chr, flt)
 #   opoff EA N BASE     make operand N of the instruction at EA an offset with BASE
-# EA is hex. TEXT is the rest of the line after one space; \n is a newline, \\ a backslash.
+#   ltset ORD NAME TYPE [FIELDS [FCMTS]]  local type from serialized hex (- for empty); ORD 0 adds a new one
+#   ltdecl ORD DECL     local type parsed from a C declaration (IDA only); ORD 0 adds a new one
+#   ltdel ORD           delete local type ORD
+#   ltname ORD NAME     rename local type ORD
+#   ltalias SRC DST     make ordinal SRC an alias of DST
+# EA is hex (ORD too). TEXT is the rest of the line after one space; \n is a newline, \\ a backslash.
 # idbdump --edit reads the same format.
 import ida_bytes, ida_dirtree, ida_frame, ida_funcs, ida_lines, ida_name, ida_netnode, ida_offset
-import ida_segment, ida_ua
+import ida_segment, ida_typeinf, ida_ua
 
 
 def unescape(s):
@@ -197,6 +202,46 @@ FLAG_OPS = {
 }
 
 
+def unhex(text):
+    return b"" if text == "-" else bytes.fromhex(text)
+
+
+def save_type(ordinal, name, tif):
+    til = ida_typeinf.get_idati()
+    if ordinal == 0:
+        return tif.set_named_type(til, name, 0) == ida_typeinf.TERR_OK
+    return tif.set_numbered_type(til, ordinal, ida_typeinf.NTF_REPLACE, name) == ida_typeinf.TERR_OK
+
+
+def type_set(ordinal, text):
+    args = text.split()
+    tif = ida_typeinf.tinfo_t()
+    parts = [unhex(a) for a in args[1:4]] + [b""] * (4 - len(args))
+    if not tif.deserialize(ida_typeinf.get_idati(), parts[0], parts[1] or None, parts[2] or None):
+        return False
+    return save_type(ordinal, args[0], tif)
+
+
+def type_decl(ordinal, text):
+    tif = ida_typeinf.tinfo_t()
+    name = ida_typeinf.parse_decl(tif, ida_typeinf.get_idati(), text, ida_typeinf.PT_SIL)
+    return name is not None and save_type(ordinal, name, tif)
+
+
+def type_rename(ordinal, text):
+    tif = ida_typeinf.tinfo_t()
+    return tif.get_numbered_type(ida_typeinf.get_idati(), ordinal) and tif.rename_type(text) == ida_typeinf.TERR_OK
+
+
+TYPE_OPS = {
+    "ltset": type_set,
+    "ltdecl": type_decl,
+    "ltdel": lambda o, text: ida_typeinf.del_numbered_type(ida_typeinf.get_idati(), o),
+    "ltname": type_rename,
+    "ltalias": lambda o, text: ida_typeinf.set_type_alias(ida_typeinf.get_idati(), o, int(text, 16)),
+}
+
+
 def apply(path):
     log = []
     for op, ea, text in parse(path):
@@ -221,6 +266,8 @@ def apply(path):
             ok = SEGMENT_OPS[op](ea, text)
         elif op in FLAG_OPS:
             ok = FLAG_OPS[op](ea, text)
+        elif op in TYPE_OPS:
+            ok = TYPE_OPS[op](ea, text)
         else:
             raise ValueError("unknown edit " + op)
         log.append("%s %X %s" % (op, ea, ok))

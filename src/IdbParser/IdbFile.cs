@@ -37,6 +37,7 @@ public sealed unsafe partial class IdbFile : IDisposable
     private EntryPointTable? entryPoints;
     private ImportTable? imports;
     private TilFile? localTypes;
+    private LocalTypeTable? typeTable;
     private FileRegion[]? layout;
     private bool disposed;
 
@@ -292,28 +293,30 @@ public sealed unsafe partial class IdbFile : IDisposable
 
     public ImportTable Imports => GetOrCreate(ref imports, () => new ImportTable(Netnodes));
 
-    /// <summary>Local types from the TIL section, or null when the database has none.</summary>
-    public TilFile? LocalTypes
+    /// <summary>Local types from the TIL section with any edits applied, or null when the database has none.</summary>
+    public TilFile? LocalTypes => Volatile.Read(ref typeTable)?.Current ?? GetStoredLocalTypes();
+
+    /// <summary>Local type edits: add, replace, rename, delete, alias.</summary>
+    public LocalTypeTable Types => GetOrCreate(ref typeTable, () => new LocalTypeTable(Netnodes, GetStoredLocalTypes, FoldersReadable));
+
+    private TilFile? GetStoredLocalTypes()
     {
-        get
+        if (localTypes is null && GetSection(SectionKind.Til) is { Length: > 0 } section)
         {
-            if (localTypes is null && GetSection(SectionKind.Til) is { Length: > 0 } section)
+            var til = TilFile.Read(section);
+            // Spec: TIL, sizes and compiler of local types.
+            if (Info.Compiler is { } cc && TilHeader.GetPointerSize(cc.Cm, cc.SizeInt) is > 0 and int size)
             {
-                var til = TilFile.Read(section);
-                // Spec: TIL, sizes and compiler of local types.
-                if (Info.Compiler is { } cc && TilHeader.GetPointerSize(cc.Cm, cc.SizeInt) is > 0 and int size)
-                {
-                    til.PointerSize = size;
-                    til.Compiler = cc.Id;
-                }
-                else if (Info.AppBitness is 16 or 32 or 64)
-                {
-                    til.PointerSize = Info.AppBitness / 8;
-                }
-                Interlocked.CompareExchange(ref localTypes, til, null);
+                til.PointerSize = size;
+                til.Compiler = cc.Id;
             }
-            return localTypes;
+            else if (Info.AppBitness is 16 or 32 or 64)
+            {
+                til.PointerSize = Info.AppBitness / 8;
+            }
+            Interlocked.CompareExchange(ref localTypes, til, null);
         }
+        return localTypes;
     }
 
     /// <summary>Whether typed edits changed the section, so a writer must encode it instead of copying.</summary>
@@ -323,6 +326,7 @@ public sealed unsafe partial class IdbFile : IDisposable
         SectionKind.Id1 => Volatile.Read(ref flags)?.HasId1Edits == true,
         SectionKind.Id2 => Volatile.Read(ref flags)?.HasId2Edits == true,
         SectionKind.Nam => Volatile.Read(ref names)?.HasEdits == true,
+        SectionKind.Til => Volatile.Read(ref typeTable)?.HasEdits == true,
         _ => false,
     };
 

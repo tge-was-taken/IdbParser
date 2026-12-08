@@ -138,6 +138,23 @@ public sealed class NetnodeStore
             node = GetNode(id);
         }
         while (node.HasAnyRecord());
+        SetMaxNode(id);
+        return node;
+    }
+
+    /// <summary>
+    /// Deletes every record of an internal node. When it is the last id handed out, `$ MAX NODE`
+    /// steps back by one, so the next node gets the same id (spec: Local type edits).
+    /// </summary>
+    public void ReleaseNode(ulong id)
+    {
+        GetNode(id).Delete();
+        if (Tree.TryGetValue(MaxNodeKey, out var stored) && NetnodeKey.ReadLittleEndian(stored) == id)
+            SetMaxNode(id - 1);
+    }
+
+    private void SetMaxNode(ulong id)
+    {
         Span<byte> value = stackalloc byte[8];
         int length = Database.RecordWriter.WriteAltval(id, WordSize, value);
         Tree.GetOrCreateOverlay().Set(MaxNodeKey, value[..length]);
@@ -147,7 +164,6 @@ public sealed class NetnodeStore
             value[..WordSize].CopyTo(updated.AsSpan(NetDescHeaderLength + NetDescMaxNode * WordSize));
             Tree.GetOrCreateOverlay().Set(NetDescKey, updated);
         }
-        return node;
     }
 
     /// <summary>

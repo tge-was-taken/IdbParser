@@ -111,6 +111,27 @@ internal static class EditScript
                 case "segbits":
                     idb.Segments.SetBitness(FindSegment(idb, ea, path, lineNumber), (uint)Arg(text, 0));
                     break;
+                case "ltset":
+                    {
+                        string name = Word(text, 0, path, lineNumber);
+                        var type = DecodeType(idb, text);
+                        if (ea == 0)
+                            idb.Types.Add(name, type);
+                        else
+                            idb.Types.Replace((uint)ea, name, type);
+                        break;
+                    }
+                case "ltdel":
+                    idb.Types.Delete((uint)ea);
+                    break;
+                case "ltname":
+                    idb.Types.Rename((uint)ea, Word(text, 0, path, lineNumber));
+                    break;
+                case "ltalias":
+                    idb.Types.SetAlias((uint)ea, (uint)Arg(text, 0));
+                    break;
+                case "ltdecl":
+                    throw new NotSupportedException($"{path}:{lineNumber}: ltdecl needs a C parser; give the serialized type with ltset");
                 case "code" or "opoff":
                     throw new NotSupportedException($"{path}:{lineNumber}: {parts[0]} needs the processor module (instruction decoding, xrefs); not supported");
                 default:
@@ -119,6 +140,15 @@ internal static class EditScript
             count++;
         }
         return count;
+    }
+
+    // ltset arguments after the name: type string, field names, field comments in hex, "-" for empty.
+    private static IdbParser.Til.TilType DecodeType(IdbFile idb, string text)
+    {
+        var words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        byte[] Hex(int i) => i < words.Length && words[i] != "-" ? Convert.FromHexString(words[i]) : [];
+        var til = idb.LocalTypes ?? throw new NotSupportedException("the database has no local types section");
+        return til.Decode(Hex(1), Hex(2), Hex(3));
     }
 
     private static ulong FindSegment(IdbFile idb, ulong ea, string path, int lineNumber) =>

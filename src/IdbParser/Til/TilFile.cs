@@ -11,6 +11,7 @@ namespace IdbParser.Til;
 public sealed unsafe class TilFile : IDisposable
 {
     private readonly MappedFile? file;
+    private readonly byte[]? pinnedBytes;
     private readonly List<TilFile> bases = [];
     private readonly (uint Source, uint Target)[] aliases;
     private TilType?[]? decoded;
@@ -20,9 +21,10 @@ public sealed unsafe class TilFile : IDisposable
     private readonly byte* data;
     private readonly int totalLength;
 
-    private TilFile(byte* data, long length, MappedFile? file)
+    private TilFile(byte* data, long length, MappedFile? file, byte[]? owner = null)
     {
         this.file = file;
+        pinnedBytes = owner;
         this.data = data;
         if (length > int.MaxValue)
             throw new InvalidDataException("TIL larger than 2 GiB");
@@ -86,6 +88,9 @@ public sealed unsafe class TilFile : IDisposable
     /// <summary>First unused ordinal, or 0 when the TIL has no ordinals.</summary>
     public uint NextOrdinal { get; }
 
+    /// <summary>Set when the TIL lives in memory (a rebuilt local types section) instead of a mapping.</summary>
+    internal bool IsInMemory => pinnedBytes is not null;
+
     /// <summary>Bytes used by the header and buckets.</summary>
     public int Length { get; }
 
@@ -114,6 +119,13 @@ public sealed unsafe class TilFile : IDisposable
 
     /// <summary>Reads a TIL section; the section must outlive the result.</summary>
     public static TilFile Read(Section section) => new(section.Pointer, section.Length, null);
+
+    /// <summary>Reads a TIL from a pinned array (GC.AllocateArray with pinned set), which the result keeps alive.</summary>
+    internal static TilFile FromPinnedBytes(byte[] bytes)
+    {
+        byte* p = (byte*)System.Runtime.CompilerServices.Unsafe.AsPointer(ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(bytes));
+        return new TilFile(p, bytes.Length, null, bytes);
+    }
 
     /// <summary>
     /// Opens each dependency named in the header from the first folder (or its subfolders) that has
@@ -190,6 +202,10 @@ public sealed unsafe class TilFile : IDisposable
 
     /// <summary>Decodes an entry of this TIL (symbol or type).</summary>
     public TilType Decode(TilEntry entry) => TypeDecoder.Decode(Header, entry.TypeString, entry.FieldNames, entry.FieldComments);
+
+    /// <summary>Decodes a serialized type (type string, field names, field comments) with this TIL's header.</summary>
+    public TilType Decode(ReadOnlySpan<byte> type, ReadOnlySpan<byte> fieldNames, ReadOnlySpan<byte> fieldComments) =>
+        TypeDecoder.Decode(Header, type, fieldNames, fieldComments);
 
     /// <summary>Decodes an entry and reports how many bytes of each part the decoder consumed.</summary>
     public TilType Decode(TilEntry entry, out DecodedLengths consumed) =>
