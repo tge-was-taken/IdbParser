@@ -93,7 +93,7 @@ internal static class DumpTool
           --reencode        with --write: encode every section from the decoded tables
           --rebuild-id0     with --write: write ID0 as a new packed B-tree
           --compress KIND   with --write: none, zlib (v6) or zstd (v910); default keeps the input's
-          --edit FILE       apply an edit script first (names, comments; see scripts/groundtruth/edits.py)
+          --edit FILE       apply an edit script first (see scripts/groundtruth/edits.py)
           --progress        print progress of decompression, writes, checksums and page walks to stderr
         Ctrl+C cancels; a cancelled --write leaves no output file.
         """;

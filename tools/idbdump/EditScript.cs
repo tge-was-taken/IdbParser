@@ -63,6 +63,17 @@ internal static class EditScript
                 case "towner":
                     idb.Functions.SetTailOwner(ea, Arg(text, 0));
                     break;
+                case "undef":
+                    idb.Items.Undefine(ea, text.Length == 0 ? 1 : Arg(text, 0));
+                    break;
+                case "data":
+                    idb.Items.CreateData(ea, Arg(text, 0), ParseDataType(Word(text, 1, path, lineNumber), path, lineNumber));
+                    break;
+                case "opnum":
+                    idb.Items.SetOperandType(ea, (int)Arg(text, 0), ParseOperandType(Word(text, 1, path, lineNumber), path, lineNumber));
+                    break;
+                case "code" or "opoff":
+                    throw new NotSupportedException($"{path}:{lineNumber}: {parts[0]} needs the processor module (instruction decoding, xrefs); not supported");
                 default:
                     throw new InvalidDataException($"{path}:{lineNumber}: unknown edit {parts[0]}");
             }
@@ -70,6 +81,36 @@ internal static class EditScript
         }
         return count;
     }
+
+    private static string Word(string text, int index, string path, int lineNumber)
+    {
+        var words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return index < words.Length ? words[index] : throw new InvalidDataException($"{path}:{lineNumber}: missing argument {index + 1}");
+    }
+
+    private static DataType ParseDataType(string name, string path, int lineNumber) => name switch
+    {
+        "byte" => DataType.Byte,
+        "word" => DataType.Word,
+        "dword" => DataType.Dword,
+        "qword" => DataType.Qword,
+        "tbyte" => DataType.Tbyte,
+        "oword" => DataType.Oword,
+        "float" => DataType.Float,
+        "double" => DataType.Double,
+        _ => throw new InvalidDataException($"{path}:{lineNumber}: unsupported data type {name}"),
+    };
+
+    private static OperandType ParseOperandType(string name, string path, int lineNumber) => name switch
+    {
+        "num" or "hex" => OperandType.Hex,
+        "dec" => OperandType.Decimal,
+        "oct" => OperandType.Octal,
+        "bin" => OperandType.Binary,
+        "chr" => OperandType.Char,
+        "flt" => OperandType.Float,
+        _ => throw new InvalidDataException($"{path}:{lineNumber}: unsupported operand type {name}"),
+    };
 
     private static ulong Arg(string text, int index) =>
         ulong.Parse(text.Split(' ', StringSplitOptions.RemoveEmptyEntries)[index], NumberStyles.HexNumber, CultureInfo.InvariantCulture);

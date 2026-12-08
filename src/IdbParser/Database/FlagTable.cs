@@ -185,6 +185,21 @@ public sealed class FlagTable
         HasId2Edits = true;
     }
 
+    /// <summary>Whether <paramref name="ea"/> is inside an ID1 range.</summary>
+    internal bool IsInId1(ulong ea) => FindRange(ea) >= 0;
+
+    /// <summary>Replaces the ID1 flag word at <paramref name="ea"/>; the address must be in an ID1 range.</summary>
+    internal void SetId1Flags(ulong ea, uint value)
+    {
+        if (FindRange(ea) < 0)
+            throw new InvalidOperationException($"0x{ea:X} is outside the ID1 ranges");
+        if (GetFlags(ea) == value)
+            return;
+        id1Edits ??= [];
+        id1Edits[ea] = value;
+        merged = null;
+    }
+
     /// <summary>ID2 entries added by edits, in address order; written after the entries the database kept.</summary>
     internal IReadOnlyList<SparseFlags> AddedSparseEntries => added ?? (IReadOnlyList<SparseFlags>)[];
 

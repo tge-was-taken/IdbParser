@@ -31,7 +31,7 @@
 #   segcomb EA COMB     set the combination code of the segment holding EA
 #   segsreg EA REG VALUE  set default segment register REG of the segment holding EA
 #   code EA             create an instruction at EA
-#   data EA SIZE TYPE   make the SIZE bytes at EA data (TYPE byte, word, dword, qword, oword, str)
+#   data EA SIZE TYPE   make the SIZE bytes at EA data (TYPE byte, word, dword, qword, tbyte, oword, float, double, str)
 #   undef EA [COUNT]    make the item at EA (or COUNT bytes) unexplored
 #   opnum EA N TYPE     set operand N of the instruction at EA to TYPE (num, hex, dec, oct, bin, chr, flt)
 #   opoff EA N BASE     make operand N of the instruction at EA an offset with BASE
@@ -164,6 +164,9 @@ DATA_TYPES = {
     "dword": ida_bytes.dword_flag,
     "qword": ida_bytes.qword_flag,
     "oword": ida_bytes.oword_flag,
+    "tbyte": ida_bytes.tbyte_flag,
+    "float": ida_bytes.float_flag,
+    "double": ida_bytes.double_flag,
     "str": ida_bytes.strlit_flag,
 }
 

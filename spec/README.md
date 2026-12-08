@@ -747,6 +747,49 @@ Data types (top nibble): 0 byte, 1 word, 2 dword, 3 qword, 4 tbyte, 5 string,
 
 IDA 9 `flags64_t` operand types 2 and up are not in ID1 ([rs]).
 
+In a tail word (class 0x200) bits 20-31 are a hop toward the head instead of
+operand and data types (V:np_u, IDA 9.3 runs ida-validate/t15/tails1 and items3,
+items created on copies of np_u). At an odd address the hop is the distance back
+to the head. At an even address it is the distance forward to the start of the
+next element whose bytes differ from the element holding the address, stopping
+at the last element; inside the last element it is the distance to the item
+end. An instruction is one element. Examples (IDA 9.3 `create_data`): 16 zero
+bytes at 0x140039100 store 1 D 3 B 5 9 7 7 9 5 B 3 D 1 F; the bytes
+`00 00 00 00 00 00 40 00 00 42 00 00 50 61 67 65` at 0x14002E849 store
+5 2 3 4 1 6 2 8 1 A 1 C 1 E 1; a 7-byte instruction at 0x14000100B stores
+6 2 4 4 2 6. Items in np_u that IDA built in several steps keep older hops
+(qword arrays hop to each element end), so a reader follows hops in either
+direction and a writer only reproduces new items.
+
+### Item edits
+
+Observed with the IDAPython calls on copies of np_u (IDA 9.3, runs
+ida-validate/t15/flags1, tails1, items2, items3), diffing the saved databases.
+The library writes the same ID1 words; IDA also updates the root node's save
+counters and the S 0x41B994 blob on every save.
+
+| Call | Stored changes |
+|---|---|
+| `del_items(ea, DELIT_SIMPLE, n)` | every item overlapping [ea, ea+n), whole: class and bits 20-31 cleared, value, comment, xref, name and flow bits kept (0x41010748 to 0x00010148, 0x30004500 to 0x00004100); the instruction after an undefined instruction loses its flow bit (0x00010748 to 0x00000748) |
+| `create_data(ea, type, size)` on unexplored bytes | head: class data, top nibble the type, bits 20-27 and flow cleared (0x00000100 to 0x10000500 for words); tails: class tail and the hop above |
+| `op_hex`, `op_dec`, `op_oct`, `op_bin`, `op_chr`, `op_flt` on operand 0 or 1 | the operand nibble only (0x0000B5CC to 0x0210B5CC); operands 2 and up are written to the S 37 nibbles as read, not observed in an IDA run |
+
+Other edits change records the library does not maintain, so they are refused:
+- `create_data` over existing items keeps some of their hops; IDA's result
+  depends on the old words, so the range must be unexplored (undefine first;
+  IDA's undefine then create gives the words above).
+- Undefining code in a function also changes its stack points, deletes the
+  function when it is the start, and drops comments and S 30 records
+  (tails1: 0x14000107D lost S 0 and A 8).
+- Items with outgoing xrefs (`x`, `d`), reference info (S 9 to 11), struct,
+  string, align or custom types, offset, enum, struct offset or stack variable
+  operands: IDA deletes the xrefs and clears the has-xref bit on targets
+  (flags1: 0x14000108E 0x000095CC to 0x000005CC), and `op_plain_offset` adds an
+  S 9 refinfo record, xrefs both ways and a has-xref bit.
+- `create_insn` needs the processor module (length, flow, operands, xrefs) and
+  queues analysis records (unnamed nodes, A records keyed by address).
+- Addresses outside the ID1 ranges (ID2 items).
+
 ## NAM: named addresses
 
 | Field | `VA*` form | `Va*` form | Src |

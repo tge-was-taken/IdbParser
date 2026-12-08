@@ -33,6 +33,7 @@ public sealed unsafe partial class IdbFile : IDisposable
     private NameTable? names;
     private CommentTable? comments;
     private FlagTable? flags;
+    private ItemTable? items;
     private EntryPointTable? entryPoints;
     private ImportTable? imports;
     private TilFile? localTypes;
@@ -283,6 +284,9 @@ public sealed unsafe partial class IdbFile : IDisposable
 
     /// <summary>Flags per address from ID1 and ID2.</summary>
     public FlagTable Flags => GetOrCreate(ref flags, () => new FlagTable(GetSection(SectionKind.Id1), GetSection(SectionKind.Id2), Header.WordSize));
+
+    /// <summary>Item edits: undefine, create data, operand types.</summary>
+    public ItemTable Items => GetOrCreate(ref items, () => new ItemTable(Netnodes, Info.NetDelta, () => Flags, () => Functions, () => Segments));
 
     public EntryPointTable EntryPoints => GetOrCreate(ref entryPoints, () => new EntryPointTable(Netnodes));
 
