@@ -413,6 +413,7 @@ public static class IdbWriter
     private static IEnumerable<double> WriteId1(IdbFile input, IBufferWriter<byte> output)
     {
         var flags = input.Flags;
+        var section = input.GetSection(SectionKind.Id1)!;
         var writer = new Id1Writer(output, input.Header.WordSize, flags.Id1Header, flags.Ranges);
         var ranges = flags.Ranges.ToArray();
         Array.Sort(ranges, static (a, b) => a.Offset.CompareTo(b.Offset));
@@ -426,6 +427,7 @@ public static class IdbWriter
             {
                 int n = Math.Min(FlagChunk, length - at);
                 writer.WriteFlags(flags.GetFlags(range).Slice(at, n));
+                section.CountRead((long)n * sizeof(uint));
                 done += n;
                 yield return (double)done / total;
             }
@@ -511,7 +513,7 @@ public static class IdbWriter
         {
             int n = (int)Math.Min(CopyChunk, section.Length - done);
             BufferWriting.WriteBytes(output, section.GetSpan(done, n));
-            section.CountSequentialRead(n);
+            section.CountRead(n);
             done += n;
             yield return (double)done / section.Length;
         }
@@ -523,7 +525,7 @@ public static class IdbWriter
         {
             int n = (int)Math.Min(CopyChunk, length - done);
             BufferWriting.WriteBytes(output, input.GetFileBytes(offset + done, n));
-            input.CountSequentialRead(n);
+            input.CountRead(n);
             done += n;
             yield return (double)done / length;
         }

@@ -69,17 +69,24 @@ internal sealed unsafe partial class MappedFile : IDisposable
     {
         if (pointer is null || OperatingSystem.IsWindows())
             return;
+        ReleaseCount++;
         long pageSize = Environment.SystemPageSize;
         long start = (long)pointer & -pageSize;
         long end = ((long)pointer + Length + pageSize - 1) & -pageSize;
         _ = madvise((void*)start, (nuint)(end - start), MadviseDontNeed);
     }
 
-    /// <summary>Bytes of sequential reads after which <see cref="CountSequentialRead"/> releases the pages; 0 never.</summary>
+    /// <summary>Bytes read after which <see cref="CountRead"/> releases the pages; 0 never.</summary>
     public long ReleaseInterval { get; set; }
 
-    /// <summary>Records a sequential read of <paramref name="bytes"/> and releases the pages every <see cref="ReleaseInterval"/> bytes.</summary>
-    public void CountSequentialRead(long bytes)
+    /// <summary>Times <see cref="Release"/> ran.</summary>
+    public long ReleaseCount { get; private set; }
+
+    /// <summary>
+    /// Records <paramref name="bytes"/> newly brought into the resident set by a reader and releases
+    /// the pages every <see cref="ReleaseInterval"/> bytes. Readers count from one budget per mapping.
+    /// </summary>
+    public void CountRead(long bytes)
     {
         if (ReleaseInterval <= 0)
             return;

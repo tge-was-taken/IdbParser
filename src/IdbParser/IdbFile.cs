@@ -119,8 +119,8 @@ public sealed unsafe partial class IdbFile : IDisposable
     public ReadOnlySpan<FileRegion> GetLayout() => GetOrCreate(ref layout, () => FileLayout.Build(Header, file.Pointer, file.Length));
 
     /// <summary>File bytes through the mapping, for example the bytes of a <see cref="FileRegion"/>.</summary>
-    /// <summary>Records a sequential read of the input file; see <see cref="MappedFile.CountSequentialRead"/>.</summary>
-    internal void CountSequentialRead(long bytes) => file.CountSequentialRead(bytes);
+    /// <summary>Records bytes read from the input file mapping; see <see cref="MappedFile.CountRead"/>.</summary>
+    internal void CountRead(long bytes) => file.CountRead(bytes);
 
     public ReadOnlySpan<byte> GetFileBytes(long offset, int length)
     {
@@ -246,7 +246,7 @@ public sealed unsafe partial class IdbFile : IDisposable
             if (id0 is not null)
                 return id0;
             var section = GetSection(SectionKind.Id0) ?? throw new InvalidDataException("database has no ID0 section");
-            var tree = new BTree(section, options.PageReleaseInterval);
+            var tree = new BTree(section);
             Interlocked.CompareExchange(ref id0, tree, null);
             return id0;
         }

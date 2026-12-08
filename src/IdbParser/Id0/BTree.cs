@@ -35,13 +35,12 @@ public sealed unsafe class BTree
     private readonly Section section;
     private readonly PageFormat format;
     private readonly long sectionPages;
-    private readonly long blockReleaseLimit;
     private ulong[]? touchedBlocks;
-    private long touchedBlockCount;
+    private long blocksReleaseCount;
     private BTreeCursor? cachedCursor;
     private Id0Overlay? overlay;
 
-    internal BTree(Section section, long pageReleaseInterval = 0)
+    internal BTree(Section section)
     {
         this.section = section;
         var head = section.GetSpan(0, (int)Math.Min(section.Length, 0x40));
@@ -76,7 +75,6 @@ public sealed unsafe class BTree
             throw new InvalidDataException($"ID0 page size {PageSize} is too small");
         format = PageFormat.Get(Version);
         sectionPages = section.Length / PageSize;
-        blockReleaseLimit = pageReleaseInterval > 0 ? Math.Max(pageReleaseInterval >> FaultAroundShift, 1) : 0;
         if (RootPage != 0 && RootPage >= sectionPages)
             throw new InvalidDataException("ID0 root page outside the section");
     }
@@ -113,25 +111,28 @@ public sealed unsafe class BTree
     /// <summary><see cref="GetPage"/> for a page the caller moves to; counts it toward the next release of mapped pages.</summary>
     internal Page EnterPage(uint number)
     {
-        if (blockReleaseLimit > 0)
+        if (section.CanRelease)
             CountBlock(((long)section.Pointer + (long)number * PageSize >> FaultAroundShift) - ((long)section.Pointer >> FaultAroundShift));
         return GetPage(number);
     }
 
-    // Concurrent readers may lose a bit or a count; that only shifts when the release happens.
+    // Each block counts once until the mapping is next released. Concurrent readers may lose a bit
+    // or count a block twice; that only shifts when the release happens.
     private void CountBlock(long block)
     {
         var blocks = touchedBlocks ??= new ulong[(int)((section.Length >> FaultAroundShift) / 64 + 2)];
+        long releases = section.ReleaseCount;
+        if (releases != blocksReleaseCount)
+        {
+            Array.Clear(blocks);
+            blocksReleaseCount = releases;
+        }
         ref ulong word = ref blocks[(int)(block >> 6)];
         ulong bit = 1UL << (int)(block & 63);
         if ((word & bit) != 0)
             return;
         word |= bit;
-        if (++touchedBlockCount < blockReleaseLimit)
-            return;
-        Array.Clear(blocks);
-        touchedBlockCount = 0;
-        section.ReleaseMappedPages();
+        section.CountRead(1 << FaultAroundShift);
     }
 
     internal byte* GetPagePointer(uint number) => section.Pointer + (long)number * PageSize;
