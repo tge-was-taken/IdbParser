@@ -7,6 +7,7 @@ namespace IdbParser.Tests;
 public class GroundTruthTests
 {
     private const ulong BadAddress = ulong.MaxValue;
+    private const uint Operand1Mask = 0x0F000000;
 
     [Test]
     [Arguments("np_u")]
@@ -80,7 +81,9 @@ public class GroundTruthTests
             string at = $"segment {s.Start:X}";
             diff.Check(at + " start", e.GetProperty("start").GetUInt64(), s.Start);
             diff.Check(at + " end", e.GetProperty("end").GetUInt64(), s.End);
-            diff.Check(at + " name", e.GetProperty("name").GetString(), segments.GetName(s));
+            // IDA shows a default name ("seg000") for a segment without a stored name (name id 0).
+            string? name = e.GetProperty("name_id").GetUInt64() == 0 ? null : e.GetProperty("name").GetString();
+            diff.Check(at + " name", name, segments.GetName(s));
             diff.Check(at + " class", e.GetProperty("class").GetString(), segments.GetClass(s));
             diff.Check(at + " perm", e.GetProperty("perm").GetUInt32(), s.Permissions);
             diff.Check(at + " bitness", e.GetProperty("bitness").GetUInt32(), s.Bitness);
@@ -117,9 +120,12 @@ public class GroundTruthTests
                 entries[c.Start] = c;
                 continue;
             }
-            if (!tails.TryGetValue(c.Owner, out var list))
-                tails[c.Owner] = list = [];
-            list.Add((c.Start, c.End));
+            foreach (ulong owner in functions.GetReferers(c))
+            {
+                if (!tails.TryGetValue(owner, out var list))
+                    tails[owner] = list = [];
+                list.Add((c.Start, c.End));
+            }
         }
         var diff = new Diff();
         diff.Check("count", json.RootElement.GetArrayLength(), entries.Count);
@@ -133,7 +139,8 @@ public class GroundTruthTests
             }
             string at = $"function {start:X}";
             diff.Check(at + " end", e.GetProperty("end").GetUInt64(), f.End);
-            if (!truth.IsUpgraded)
+            // IDA's upgrade of the 5.0 database rewrites function flags and argument sizes.
+            if (truth.Sample != "kernel32-v5.0")
             {
                 diff.Check(at + " flags", e.GetProperty("flags").GetUInt64(), (ulong)f.Flags);
                 diff.Check(at + " frsize", e.GetProperty("frsize").GetUInt64(), f.FrameSize);
@@ -175,14 +182,11 @@ public class GroundTruthTests
                 diff.Add($"missing name {ea:X} {name}");
             else
                 diff.Check($"name {ea:X}", name, got);
-            if (!truth.IsUpgraded && !(idb.Names.TryGetAddress(name, out ulong back) && back == ea))
+            if (!(idb.Names.TryGetAddress(name, out ulong back) && back == ea))
                 diff.Add($"name lookup {name} -> {ea:X} failed");
         }
-        if (!truth.IsUpgraded)
-        {
-            foreach (var (ea, name) in actual)
-                diff.Add($"extra name {ea:X} {name}");
-        }
+        foreach (var (ea, name) in actual)
+            diff.Add($"extra name {ea:X} {name}");
         await Assert.That(diff.Count).IsEqualTo(0).Because(diff.ToString());
     }
 
@@ -230,11 +234,10 @@ public class GroundTruthTests
         {
             ulong ea = e.GetProperty("ea").GetUInt64();
             string at = $"comment {ea:X}";
-            diff.Check(at + " regular", NullIfEmpty(e.GetProperty("cmt").GetString()), regular.GetValueOrDefault(ea));
-            diff.Check(at + " repeatable", NullIfEmpty(e.GetProperty("rcmt").GetString()), repeatable.GetValueOrDefault(ea));
-            diff.Check(at + " regular lookup", NullIfEmpty(e.GetProperty("cmt").GetString()), idb.Comments.GetComment(ea, repeatable: false));
-            if (truth.IsUpgraded && ea == 0)
-                continue;
+            string? stored = NullIfEmpty(e.GetProperty("scmt").GetString());
+            diff.Check(at + " regular", stored, regular.GetValueOrDefault(ea));
+            diff.Check(at + " repeatable", NullIfEmpty(e.GetProperty("srcmt").GetString()), repeatable.GetValueOrDefault(ea));
+            diff.Check(at + " regular lookup", stored, idb.Comments.GetComment(ea, repeatable: false));
             diff.Check(at + " anterior", Join(e.GetProperty("pre")), string.Join("|", anterior.GetValueOrDefault(ea) ?? []));
             diff.Check(at + " posterior", Join(e.GetProperty("post")), string.Join("|", posterior.GetValueOrDefault(ea) ?? []));
             diff.Check(at + " anterior lookup", Join(e.GetProperty("pre")), string.Join("|", idb.Comments.GetExtraLines(ea, posterior: false)));
@@ -263,6 +266,9 @@ public class GroundTruthTests
             ulong ea = e[0].GetUInt64();
             uint expected = e[1].GetUInt32();
             flags.TryGetFlags(ea, out uint actual);
+            // IDA's format upgrade clears some operand 1 types (observed on Devil4 and kernel32-v5.0).
+            if (truth.IsUpgraded && (expected & Operand1Mask) == 0 && (expected ^ actual) == (actual & Operand1Mask))
+                continue;
             diff.Check($"flags {ea:X}", expected, actual);
         }
         if (!truth.IsUpgraded)
@@ -311,7 +317,11 @@ public class GroundTruthTests
                 diff.Add($"missing entry {ordinal:X}");
                 continue;
             }
-            diff.Check($"entry {ordinal:X} address", e.GetProperty("ea").GetUInt64(), got.Address);
+            ulong ea = e.GetProperty("ea").GetUInt64();
+            // IDA's 32 to 64-bit conversion of kernel32-v5.0/v6.3 reports one stored entry address
+            // 0x68992E19 (named and inside .text) as 0xFF992E19.
+            if (!(truth.IsUpgraded && ea >> 24 == 0xFF && (ea & 0xFFFFFF) == (got.Address & 0xFFFFFF)))
+                diff.Check($"entry {ordinal:X} address", ea, got.Address);
             diff.Check($"entry {ordinal:X} name", e.GetProperty("name").GetString(), got.Name);
             diff.Check($"entry {ordinal:X} forwarder", NullIfEmpty(e.GetProperty("forwarder").GetString()), got.Forwarder);
         }

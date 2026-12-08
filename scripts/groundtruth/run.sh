@@ -15,7 +15,7 @@ ext=${db##*.}
 cp "$db" "$tmp/db.$ext"
 script=$(wslpath -w "$(dirname "$(readlink -f "$0")")/export.py")
 run() {
-    "$idat" -A -L"$(wslpath -w "$tmp")\\ida.log" -S"\"$script\" \"$(wslpath -w "$out")\"" "$(wslpath -w "$1")" || true
+    "$idat" -A -a -L"$(wslpath -w "$tmp")\\ida.log" -S"\"$script\" \"$(wslpath -w "$out")\"" "$(wslpath -w "$1")" || true
 }
 run "$tmp/db.$ext"
 if [ ! -f "$out/info.json" ] && [ -f "$tmp/db.i64" ]; then

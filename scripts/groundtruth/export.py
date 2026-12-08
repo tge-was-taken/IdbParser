@@ -1,10 +1,11 @@
 # Exports what IDA reports about the open database as JSON, for comparison with idbparser.
-# Run: idat -A -S"export.py <out_dir>" <copy of database>. Exits without saving.
+# Run: idat -A -a -S"export.py <out_dir>" <copy of database>. Exits without saving.
+# Autoanalysis stays off so upgraded databases are exported as stored, not reanalysed.
+# "cmt"/"rcmt" include comments IDA generates; "scmt"/"srcmt" are the stored ones.
 import json
 import os
 import zlib
 
-import ida_auto
 import ida_bytes
 import ida_entry
 import ida_funcs
@@ -66,7 +67,7 @@ def export_segments():
         s = ida_segment.getnseg(i)
         out.append({
             "start": s.start_ea, "end": s.end_ea,
-            "name": ida_segment.get_segm_name(s),
+            "name": ida_segment.get_segm_name(s), "name_id": s.name,
             "class": ida_segment.get_segm_class(s),
             "perm": s.perm, "bitness": s.bitness, "type": s.type,
             "align": s.align, "comb": s.comb, "flags": s.flags,
@@ -122,7 +123,7 @@ def export_comments_and_flags():
         ea = s.start_ea
         n = 0
         while ea < s.end_ea:
-            f = ida_bytes.get_flags(ea)
+            f = ida_bytes.get_full_flags(ea)
             low = f & 0xFFFFFFFF
             buf += low.to_bytes(4, "little")
             if n < 512 or n % 61 == 0:
@@ -132,8 +133,12 @@ def export_comments_and_flags():
                 r = ida_bytes.get_cmt(ea, True)
                 pre = extra_lines(ea, ida_lines.E_PREV)
                 post = extra_lines(ea, ida_lines.E_NEXT)
-                if c or r or pre or post:
-                    comments.append({"ea": ea, "cmt": c, "rcmt": r, "pre": pre, "post": post})
+                node = ida_netnode.netnode(ida_nalt.ea2node(ea))
+                sc = node.supstr(0)
+                sr = node.supstr(1)
+                if c or r or sc or sr or pre or post:
+                    comments.append({"ea": ea, "cmt": c, "rcmt": r, "scmt": sc, "srcmt": sr,
+                                     "pre": pre, "post": post})
             ea += 1
             n += 1
         crcs.append({"start": s.start_ea, "end": s.end_ea, "crc32": zlib.crc32(bytes(buf))})
@@ -195,7 +200,6 @@ def export_local_types():
 def main():
     out_dir = idc.ARGV[1]
     os.makedirs(out_dir, exist_ok=True)
-    ida_auto.auto_wait()
     write(out_dir, "info", export_info())
     write(out_dir, "segments", export_segments())
     write(out_dir, "functions", export_functions())
