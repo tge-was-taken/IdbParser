@@ -66,6 +66,7 @@ internal readonly ref struct Page
     private readonly ReadOnlySpan<byte> data;
     private readonly PageFormat format;
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Page(ReadOnlySpan<byte> data, PageFormat format, uint number)
     {
         this.data = data;

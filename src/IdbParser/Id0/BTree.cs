@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
 
 namespace IdbParser.Id0;
 
@@ -101,6 +102,7 @@ public sealed unsafe class BTree
 
     internal PageFormat Format => format;
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal Page GetPage(uint number)
     {
         if (number == 0 || number >= sectionPages)
