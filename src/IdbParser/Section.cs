@@ -25,6 +25,9 @@ public sealed unsafe class Section
     /// <summary>Drops the pages of the file mapping that holds this section from the resident set; no effect on native memory.</summary>
     internal void ReleaseMappedPages() => mapping?.Release();
 
+    /// <summary>Records a sequential read of <paramref name="bytes"/>; see <see cref="MappedFile.CountSequentialRead"/>.</summary>
+    internal void CountSequentialRead(long bytes) => mapping?.CountSequentialRead(bytes);
+
     public ReadOnlySpan<byte> GetSpan(long offset, int length)
     {
         if ((ulong)offset > (ulong)Length || (ulong)length > (ulong)(Length - offset))

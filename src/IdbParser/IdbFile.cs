@@ -46,6 +46,7 @@ public sealed unsafe partial class IdbFile : IDisposable
     {
         Path = path;
         this.file = file;
+        file.ReleaseInterval = options.PageReleaseInterval;
         Header = header;
         this.options = options;
         IsSpooled = isSpooled;
@@ -118,10 +119,8 @@ public sealed unsafe partial class IdbFile : IDisposable
     public ReadOnlySpan<FileRegion> GetLayout() => GetOrCreate(ref layout, () => FileLayout.Build(Header, file.Pointer, file.Length));
 
     /// <summary>File bytes through the mapping, for example the bytes of a <see cref="FileRegion"/>.</summary>
-    internal long PageReleaseInterval => options.PageReleaseInterval;
-
-    /// <summary>Drops the pages of the input file mapping from the resident set; they stay readable.</summary>
-    internal void ReleaseMappedPages() => file.Release();
+    /// <summary>Records a sequential read of the input file; see <see cref="MappedFile.CountSequentialRead"/>.</summary>
+    internal void CountSequentialRead(long bytes) => file.CountSequentialRead(bytes);
 
     public ReadOnlySpan<byte> GetFileBytes(long offset, int length)
     {
@@ -443,6 +442,8 @@ public sealed unsafe partial class IdbFile : IDisposable
     private void EndLoad(SectionLoad load)
     {
         var owner = load.Writer.Complete(out byte* data);
+        if (owner is MappedFile spilled)
+            spilled.ReleaseInterval = options.PageReleaseInterval;
         var section = new Section(load.Kind, data, load.Writer.Length, owner as MappedFile);
         load.Dispose();
         bool keep = sections[(int)load.Kind] is null;

@@ -11,6 +11,7 @@ internal sealed unsafe partial class MappedFile : IDisposable
     private readonly MemoryMappedFile map;
     private readonly MemoryMappedViewAccessor view;
     private byte* pointer;
+    private long readSinceRelease;
 
     private MappedFile(MemoryMappedFile map, MemoryMappedViewAccessor view, byte* pointer, long length)
     {
@@ -72,6 +73,21 @@ internal sealed unsafe partial class MappedFile : IDisposable
         long start = (long)pointer & -pageSize;
         long end = ((long)pointer + Length + pageSize - 1) & -pageSize;
         _ = madvise((void*)start, (nuint)(end - start), MadviseDontNeed);
+    }
+
+    /// <summary>Bytes of sequential reads after which <see cref="CountSequentialRead"/> releases the pages; 0 never.</summary>
+    public long ReleaseInterval { get; set; }
+
+    /// <summary>Records a sequential read of <paramref name="bytes"/> and releases the pages every <see cref="ReleaseInterval"/> bytes.</summary>
+    public void CountSequentialRead(long bytes)
+    {
+        if (ReleaseInterval <= 0)
+            return;
+        readSinceRelease += bytes;
+        if (readSinceRelease < ReleaseInterval)
+            return;
+        readSinceRelease = 0;
+        Release();
     }
 
     [LibraryImport("libc")]
