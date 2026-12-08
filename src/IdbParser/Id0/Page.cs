@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace IdbParser.Id0;
 
@@ -99,6 +100,33 @@ internal readonly ref struct Page
     {
         int p = format.EntriesOffset + entry * format.LeafEntrySize;
         return format.WideIndent ? BinaryPrimitives.ReadUInt16LittleEndian(data[p..]) : data[p];
+    }
+
+    /// <summary>First leaf entry from <paramref name="entry"/> whose indent is at most <paramref name="limit"/>, or <see cref="Count"/>.</summary>
+    public int SkipLongerIndents(int entry, int limit)
+    {
+        // The constructor checked that Count entries fit in the page.
+        ref byte entries = ref Unsafe.Add(ref MemoryMarshal.GetReference(data), format.EntriesOffset);
+        int size = format.LeafEntrySize;
+        int count = Count;
+        if (format.WideIndent)
+        {
+            for (; entry < count; entry++)
+            {
+                ushort indent = Unsafe.ReadUnaligned<ushort>(ref Unsafe.Add(ref entries, entry * size));
+                if (!BitConverter.IsLittleEndian)
+                    indent = BinaryPrimitives.ReverseEndianness(indent);
+                if (indent <= limit)
+                    break;
+            }
+        }
+        else
+        {
+            for (; entry < count && Unsafe.Add(ref entries, entry * size) > limit; entry++)
+            {
+            }
+        }
+        return entry;
     }
 
     /// <summary>Key bytes stored for <paramref name="entry"/>: the full key on index pages, the suffix after the indent on leaf pages.</summary>

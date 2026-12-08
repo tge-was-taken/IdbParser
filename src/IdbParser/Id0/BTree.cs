@@ -214,11 +214,9 @@ public sealed unsafe class BTree
     {
         exact = false;
         var data = page.Data;
-        for (; entry < page.Count; entry++)
+        for (; (entry = page.SkipLongerIndents(entry, match)) < page.Count; entry++)
         {
             indent = page.GetIndent(entry);
-            if (indent > match)
-                continue;
             page.GetRecord(entry, out int keyStart, out int suffixLength, out _, out _);
             var suffix = data.Slice(keyStart, suffixLength);
             var rest = key[indent..];
