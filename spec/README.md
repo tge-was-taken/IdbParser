@@ -1161,9 +1161,33 @@ A struct or union member whose type, arrays stripped, is a reference to a
 local type (typedef, struct, union or enum, by name or ordinal) has an xref to
 that type's tid: `d` [target] = 03 at the member node and `D` [member] = 03 at
 the target node; pointers have none (V:np_u all 573 such members, I:e1, e7; Devil4, upgraded from IDA 8, has 809 such members without one).
+A local type that is itself a reference (a typedef) has the same xref from its
+own tid (I:e9b). A struct, union or enum reference whose payload is `=` + p_string
+gets none (I:e10b).
 Applied data also has `D` [address] at the tid. When a released node is the
 last id handed out, `$ MAX NODE` steps back by one, so the next node reuses the
 id (I:e7, e8).
+
+When IDA stores an added or replaced type, every reference by name to an
+existing local type becomes a reference by ordinal (`#` + de ordinal): typedefs
+(`3D`), struct, union and enum references (`0D 01`, `1D 01`, `2D 01`), also
+behind pointers, in arrays and in function arguments. The name of the type
+being added is not a local type yet and stays by name; on replace it is and
+becomes the type's own ordinal. A `=` payload keeps its name. Types already in
+the database keep their references by name, also when another edit saves the TIL
+(I:t16 e9b, e10b, e11 on ctdata; same on m507dll, Devil4 from IDA 7.7 and
+kernel32-v6.5 resaved by IDA 9.3, all TIL format 0x12 or later). A name that is
+no local type stays by name when no base TIL has it (I:e9, `nosuch`), but a
+base TIL type is copied into the local types as well (I:e10, `MSG`); the
+library cannot see the base TILs, so it refuses such names.
+
+Databases from before IDA 9.0 list structs and enums in `$ structs` and
+`$ enums` (altval i = struct or enum node id + 1, altval -1 = count). IDA 9.3 converts
+those without a local type of the node's name into local types when it loads
+the database, at the next ordinals (I:kernel32-v6.5: 7 TIL types become 273;
+Devil4 has all 699 as local types). After a library edit IDA would number them
+after the added types, unlike its own edit, so the library refuses type edits on
+such a database.
 
 IDA does not refuse: deleting a type used by other types leaves dangling
 references, deleting an applied struct undefines its items, renaming leaves

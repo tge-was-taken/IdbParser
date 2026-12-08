@@ -41,9 +41,20 @@ public sealed class LocalTypeTable
     internal bool HasEdits => current is not null;
 
     /// <summary>Ordinal of the local type named <paramref name="name"/> (aliases are not names), or 0.</summary>
-    public uint GetOrdinal(string name)
+    public uint GetOrdinal(string name) => GetOrdinal(GetTil(), name);
+
+    // IDA stores a by-name reference to a local type by ordinal. Other names it looks up in the base
+    // TILs and may import the type, which needs those TILs; only the type's own name may be new.
+    private static uint ResolveReference(TilFile til, string target, string name)
     {
-        var til = GetTil();
+        uint ordinal = GetOrdinal(til, target);
+        if (ordinal == 0 && target != name)
+            throw new NotSupportedException($"local type {name} names {target}, which is not a local type; IDA would look it up in the base TILs");
+        return ordinal;
+    }
+
+    private static uint GetOrdinal(TilFile til, string name)
+    {
         int index = til.Types.IndexOf(name);
         return index < 0 ? 0 : (uint)til.Types[index].Ordinal;
     }
@@ -55,7 +66,7 @@ public sealed class LocalTypeTable
         byte[] nameBytes = GetNameBytes(name);
         CheckNewName(til, nameBytes);
         uint ordinal = til.NextOrdinal;
-        var encoded = TypeEncoder.Encode(type);
+        var encoded = TypeEncoder.Encode(type, target => ResolveReference(til, target, name));
         var typeEdit = new BucketEdit();
         typeEdit.Appends.Add(EncodeEntry(nameBytes, ordinal, encoded, comment));
         var symbolEdit = new BucketEdit();
@@ -85,7 +96,7 @@ public sealed class LocalTypeTable
         CheckAppliedSize(til, oldName, oldType, type);
         var oldMembers = GetMembers(til, oldType);
 
-        var encoded = TypeEncoder.Encode(type);
+        var encoded = TypeEncoder.Encode(type, target => ResolveReference(til, target, name));
         byte[] entry = EncodeEntry(nameBytes, ordinal, encoded, comment);
         var typeEdit = new BucketEdit();
         if (renamed)
@@ -208,7 +219,29 @@ public sealed class LocalTypeTable
         var til = current ?? getStored() ?? throw new NotSupportedException("the database has no local types section");
         if ((til.Header.Flags & TilFlags.Zip) != 0 || (til.Header.Flags & TilFlags.Ordinals) == 0 || til.Header.Format < WideOrdinalFormat)
             throw new NotSupportedException($"local types with TIL format 0x{til.Header.Format:X}, flags {til.Header.Flags} are not edited");
+        if (current is null)
+            CheckOldTypeNodes(til);
         return til;
+    }
+
+    // Databases before IDA 9.0 list structs and enums in `$ structs` and `$ enums` (altval = id + 1,
+    // altval -1 = count). IDA converts those without a local type into local types on load.
+    private void CheckOldTypeNodes(TilFile til)
+    {
+        foreach (string list in (string[])["$ structs", "$ enums"])
+        {
+            if (!store.TryGetNode(list, out var node))
+                continue;
+            foreach (var record in node.EnumerateTag(NetnodeTag.Alt))
+            {
+                if ((long)record.Index < 0 || record.Index == uint.MaxValue)
+                    continue;
+                ulong id = NetnodeKey.ReadLittleEndian(record.Value);
+                string? name = store.GetNode(id - 1).GetName();
+                if (name is null || til.Types.IndexOf(name) < 0)
+                    throw new NotSupportedException($"{list} lists {name ?? $"node 0x{id - 1:X}"}, which is not a local type; IDA converts it into one on load");
+            }
+        }
     }
 
     private static int FindIndex(TilFile til, uint ordinal)
@@ -474,7 +507,9 @@ public sealed class LocalTypeTable
     private void CreateTypeNodes(byte[] name, TilType type)
     {
         string typeName = Encoding.UTF8.GetString(name);
-        store.CreateNode("$$ " + typeName);
+        var typeNode = store.CreateNode("$$ " + typeName);
+        if (GetXrefTarget(type) is { } typeTarget)
+            AddMemberXref(typeNode.Id, typeTarget);
         if (type is EnumType enumType)
         {
             foreach (string member in GetMemberNames(enumType))
@@ -568,9 +603,12 @@ public sealed class LocalTypeTable
             ReleaseTid(GetNodeName(oldText, old.Name, wasEnum));
 
         if (!store.TryGetNodeId("$$ " + oldText, out ulong typeId))
-            store.CreateNode("$$ " + newText);
+            typeId = store.CreateNode("$$ " + newText).Id;
         else if (oldText != newText)
             store.GetNode(typeId).SetName("$$ " + newText);
+        RemoveOutgoingXrefs(typeId);
+        if (GetXrefTarget(newType) is { } typeTarget)
+            AddMemberXref(typeId, typeTarget);
 
         for (int i = 0; i < newMembers.Count; i++)
         {
@@ -593,12 +631,13 @@ public sealed class LocalTypeTable
         }
     }
 
-    // A member whose type, arrays stripped, names a local type has an xref to that type's tid.
+    // A member or typedef whose type, arrays stripped, names a local type has an xref to that type's
+    // tid ('=' payload references excepted).
     private ulong? GetXrefTarget(TilType type)
     {
         while (type is ArrayType array)
             type = array.Element;
-        if (type is not ReferenceType reference)
+        if (type is not ReferenceType reference || reference.IsTypeStringPayload)
             return null;
         var til = current!;
         string? name = reference.Name;

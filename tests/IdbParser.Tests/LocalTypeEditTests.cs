@@ -206,4 +206,43 @@ public class LocalTypeEditTests
         await Assert.That(() => types.SetAlias(9, 8)).Throws<InvalidOperationException>();
         await Assert.That(idb.LocalTypes!.Types.Count).IsEqualTo(373);
     }
+
+    [Test]
+    public async Task ByNameReferencesToLocalTypesAreStoredByOrdinal()
+    {
+        // ida-validate/t16 e9b: the new type's own name stays by name on add and becomes an ordinal
+        // on replace; references through pointers, typedefs and function args all become ordinals.
+        using var idb = Edit(db =>
+        {
+            var til = db.LocalTypes!;
+            uint s = db.Types.Add("t16s", Declared[0].Type);
+            db.Types.Add("t16y", til.Decode(Convert.FromHexString("0D310A0D0105743136730D0105743136733D05743136733D0644574F52440A3D0644574F524407"),
+                Convert.FromHexString("026102620263026402650266"), []));
+            db.Types.Add("t16t", new ReferenceType(ReferenceKind.Typedef, "t16s", 0));
+            db.Types.Replace(s, "t16s", Declared[0].Type);
+            db.Types.Add("t16v", new FunctionType(CallingConvention.Fastcall, Int,
+                [new FunctionArg("a", Int), new FunctionArg("b", new PointerType(new ReferenceType(ReferenceKind.Typedef, "t16s", 0)))]) { Cm = 0x70 });
+        });
+        var result = idb.LocalTypes!;
+        await Assert.That(GetEntry(result, NextOrdinal)).IsEqualTo("t16s 0D29071B04322E082E0C0A0D0104238577 02610262036631036632056E657874");
+        await Assert.That(GetEntry(result, NextOrdinal + 1)).IsEqualTo("t16y 0D310A0D01042385770D01042385773D042385773D0323450A3D03234507 026102620263026402650266");
+        await Assert.That(GetEntry(result, NextOrdinal + 2)).IsEqualTo("t16t 3D04238577 ");
+        await Assert.That(GetEntry(result, NextOrdinal + 3)).IsEqualTo("t16v 0C700703070A3D04238577 02610262");
+        // A typedef to a local type has an xref to its tid, as a member does.
+        await Assert.That(GetNode(idb, "$$ t16t")).IsEqualTo(0xFF00000000000F8DUL);
+        await Assert.That(GetXref(idb, 0xFF00000000000F8D, 0xFF00000000000F80, NetnodeTag.DataXrefTo)).IsEqualTo("03");
+    }
+
+    [Test]
+    public async Task NamesOutsideTheLocalTypesAreRefused()
+    {
+        // IDA looks such names up in the base TILs and may import the type (e10: MSG).
+        using var idb = IdbFile.Open(Samples.Get("np_u.exe.i64"));
+        var types = idb.Types;
+        await Assert.That(() => types.Add("t16w", new UdtType(false, [new UdtMember("a", new ReferenceType(ReferenceKind.Typedef, "MSG", 0))])))
+            .Throws<NotSupportedException>();
+        // kernel32-v6.5 lists structs in `$ structs` that IDA converts into local types on load.
+        using var old = IdbFile.Open(Samples.Get("kernel32-v6.5.i64"));
+        await Assert.That(() => old.Types.Add("t16t", Int)).Throws<NotSupportedException>();
+    }
 }

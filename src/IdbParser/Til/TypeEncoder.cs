@@ -19,14 +19,20 @@ public sealed class TypeEncoder
     private readonly List<int> commentEnds = [];
     private int namesEnd;
     private int commentsEnd;
+    private readonly Func<string, uint>? getOrdinal;
 
-    private TypeEncoder()
+    private TypeEncoder(Func<string, uint>? getOrdinal)
     {
+        this.getOrdinal = getOrdinal;
     }
 
-    public static EncodedType Encode(TilType value)
+    /// <summary>
+    /// Encodes <paramref name="value"/>. A by-name reference (not a '=' payload) for which <paramref name="getOrdinal"/>
+    /// returns a nonzero ordinal is written as an ordinal reference.
+    /// </summary>
+    public static EncodedType Encode(TilType value, Func<string, uint>? getOrdinal = null)
     {
-        var encoder = new TypeEncoder();
+        var encoder = new TypeEncoder(getOrdinal);
         encoder.WriteType(value);
         int namesEnd = GetEnd(encoder.namesEnd, encoder.nameEnds, value.StoredNameCount);
         int commentsEnd = GetEnd(encoder.commentsEnd, encoder.commentEnds, value.StoredCommentCount);
@@ -432,14 +438,20 @@ public sealed class TypeEncoder
 
     private void WriteReferenceName(ReferenceType reference) => WritePString(GetReferenceName(reference));
 
-    private static byte[] GetReferenceName(ReferenceType reference)
+    private byte[] GetReferenceName(ReferenceType reference)
     {
+        uint ordinal = reference.Ordinal;
         if (reference.Name is not null)
-            return Encoding.UTF8.GetBytes(reference.Name);
+        {
+            ordinal = getOrdinal?.Invoke(reference.Name) ?? 0;
+            // A '=' payload keeps its name (observed).
+            if (ordinal == 0 || reference.IsTypeStringPayload)
+                return Encoding.UTF8.GetBytes(reference.Name);
+        }
         var buffer = new ArrayBufferWriter<byte>();
         buffer.GetSpan(1)[0] = (byte)'#';
         buffer.Advance(1);
-        WriteDe(buffer, reference.Ordinal);
+        WriteDe(buffer, ordinal);
         return buffer.WrittenSpan.ToArray();
     }
 
