@@ -59,4 +59,48 @@ public class FunctionEditTests
         await Assert.That(() => functions.AppendTail(0x1400013A0, 0x140027550, 0x140027560)).Throws<InvalidOperationException>();
         await Assert.That(idb.HasEdits(SectionKind.Id0)).IsFalse();
     }
+
+    /// <summary>
+    /// A shrink over stack variables and a shrink on a pre-9.0 frame are refused (IDA drops the
+    /// frame members and rewrites those frames, which this library cannot reproduce); the same
+    /// function still shrinks at a boundary without stack variables.
+    /// </summary>
+    [Test]
+    public async Task FrameTouchingEditsAreRefused()
+    {
+        using (var idb = IdbFile.Open(Samples.Get("np_u.exe.i64")))
+        {
+            var functions = idb.Functions;
+            // 0x140001094 has a frame with locals and a stack variable in 0x14000109B-0x1400011B3.
+            string reason = Refused(() => functions.SetEnd(0x140001094, 0x14000109B));
+            await Assert.That(reason).Contains("stack variables");
+            await Assert.That(idb.HasEdits(SectionKind.Id0)).IsFalse();
+            functions.SetEnd(0x140001094, 0x1400011B3);
+            await Assert.That(functions.TryGetFunction(0x140001094, out var shrunk)).IsTrue();
+            await Assert.That(shrunk.End).IsEqualTo(0x1400011B3UL);
+        }
+        using (var idb = IdbFile.Open(Samples.Get("kernel32-v6.5.i64")))
+        {
+            var functions = idb.Functions;
+            string reason = Refused(() => functions.RemoveTail(0x689017D4, 0x689018E5));
+            await Assert.That(reason).Contains("pre-9.0");
+            reason = Refused(() => functions.SetEnd(0x68901010, 0x68901013));
+            await Assert.That(reason).Contains("pre-9.0");
+            await Assert.That(idb.HasEdits(SectionKind.Id0)).IsFalse();
+        }
+    }
+
+    private static string Refused(Action edit)
+    {
+        try
+        {
+            edit();
+        }
+        catch (InvalidOperationException error)
+        {
+            return error.Message;
+        }
+        Assert.Fail("the edit was applied, not refused");
+        return "";
+    }
 }

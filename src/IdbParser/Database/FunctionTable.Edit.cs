@@ -154,8 +154,10 @@ public sealed partial class FunctionTable
     }
 
     /// <summary>
-    /// Moves the end of the function at <paramref name="start"/>. Stack points past the new end
-    /// are dropped and the SP and prolog analysis flags cleared, as in IDA.
+    /// Moves the end of the function at <paramref name="start"/>. Stack points past the new end are
+    /// dropped and the SP and prolog analysis flags cleared, as in IDA. A shrink that would remove
+    /// code IDA re-analyzes (stack variables in the removed part, or a frame stored in the pre-9.0
+    /// form) is refused.
     /// </summary>
     public void SetEnd(ulong start, ulong end)
     {
@@ -165,6 +167,8 @@ public sealed partial class FunctionTable
         if (end == function.End)
             return;
         CheckCodeRange(start, end, extendsFrom: function);
+        if (end < function.End)
+            CheckFrameOfRemovedRange(function, end, function.End);
         var node = store.GetNode(start + netDelta);
         var points = ReadPoints(node, start);
         int kept = points.FindAll(p => p.Ea < end || !Contains(function, p.Ea)).Count;
@@ -173,8 +177,6 @@ public sealed partial class FunctionTable
             points.RemoveAll(p => p.Ea >= end && Contains(function, p.Ea));
             WritePoints(node, start, points);
         }
-        if (end < function.End)
-            ClearStackVariables(end, function.End);
         WriteChunk(funcsNode, function with
         {
             End = end,
@@ -243,7 +245,8 @@ public sealed partial class FunctionTable
     /// <summary>
     /// Removes the tail at <paramref name="tailStart"/> from the function at <paramref name="start"/>.
     /// A tail no other function uses is deleted; a shared one passes to the next referer when this
-    /// function owned it. Stack points in the tail are dropped and the SP analysis flag cleared.
+    /// function owned it. Stack points in the tail are dropped and the SP analysis flag cleared. A
+    /// tail that uses stack variables, or a pre-9.0 frame, is refused.
     /// </summary>
     public void RemoveTail(ulong start, ulong tailStart)
     {
@@ -255,8 +258,8 @@ public sealed partial class FunctionTable
         if (index < 0)
             throw new InvalidOperationException($"0x{tailStart:X} is not a tail of 0x{start:X}");
         var tail = tails[index];
+        CheckFrameOfRemovedRange(function, tail.Start, tail.End);
         var remaining = Array.FindAll(GetReferers(tail), r => r != start);
-        ClearStackVariables(tail.Start, tail.End);
         if (remaining.Length == 0)
         {
             funcsNode.DeleteSupval(tailStart);
@@ -512,6 +515,40 @@ public sealed partial class FunctionTable
         }
         foreach (ulong i in indexes)
             node.DeleteSupval(i);
+    }
+
+    // IDA re-analyzes the frame when removed code uses stack variables: it drops the frame members,
+    // rewrites the frame udt and recomputes stack point values. Frames of databases saved before
+    // IDA 9.0 are in a form IDA rewrites when it loads the database. Neither is reproduced here, so
+    // an edit that would need it is refused instead of losing the frame data.
+    private void CheckFrameOfRemovedRange(in FunctionChunk function, ulong start, ulong end)
+    {
+        if (function.FrameRaw != 0 && function.FrameRaw != NoFrame && function.FrameRaw != OwnFrame(function.Start))
+            throw new InvalidOperationException($"the frame of 0x{function.Start:X} is stored in the pre-9.0 form that IDA converts at load; the edit is refused");
+        if (HasStackVariables(start, end))
+            throw new InvalidOperationException($"0x{start:X}-0x{end:X} uses stack variables whose frame members IDA drops and whose frame it rewrites; the edit is refused");
+    }
+
+    private bool HasStackVariables(ulong start, ulong end)
+    {
+        var flags = getFlags();
+        for (ulong ea = start; ea < end; ea++)
+        {
+            if (!flags.TryGetFlags(ea, out uint f) || !ByteFlags.IsCode(f))
+                continue;
+            if (ByteFlags.GetOperandType(f, 0) == StackVariable || ByteFlags.GetOperandType(f, 1) == StackVariable)
+                return true;
+            var node = store.GetNode(ea + netDelta);
+            if (!node.TryGetSupval(ExtraOperandTypesIndex, out var extra) || extra.Length != 4)
+                continue;
+            uint types = BinaryPrimitives.ReadUInt32LittleEndian(extra);
+            for (int shift = 0; shift < 24; shift += 4)
+            {
+                if (((types >> shift) & 0xF) == StackVariable)
+                    return true;
+            }
+        }
+        return false;
     }
 
     // Stack variable operand types go back to void: ops 0 and 1 in ID1, ops 2 and up in S 37.
