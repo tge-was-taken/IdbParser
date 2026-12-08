@@ -193,6 +193,8 @@ def export_local_types():
         raw = ida_typeinf.get_numbered_type(til, o)
         rec = type_record(til, name or "", tif if ok else None, raw)
         rec["ordinal"] = o
+        if name:
+            rec["named_ordinal"] = ida_typeinf.get_type_ordinal(til, name)
         out.append(rec)
     return out
 

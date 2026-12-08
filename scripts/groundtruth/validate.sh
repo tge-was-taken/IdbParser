@@ -1,0 +1,62 @@
+#!/bin/sh
+# Usage: validate.sh <database> <name> <variant> [idbdump --write options]. Variant "orig" copies
+# the input as the reference; others write it with idbdump, export a copy in idat, diff vs orig.
+set -eu
+db=$1
+name=$2
+variant=$3
+shift 3
+work=${IDBPARSER_WORK:-$HOME/.local/state/idbparser-work}
+repo=$(dirname "$(dirname "$(dirname "$(readlink -f "$0")")")")
+idbdump=${IDBDUMP:-$repo/tools/idbdump/bin/Release/net11.0/idbdump}
+idat="/mnt/c/Program Files/IDA Professional 9.3/idat.exe"
+wintemp=${IDBPARSER_WINTEMP:-/path/to/windows-temp}/idbval-$name-$variant
+dir=$work/ida-validate/$name/$variant
+ext=${db##*.}
+mkdir -p "$dir"
+rm -rf "$dir/export" "$wintemp"
+mkdir -p "$dir/export" "$wintemp"
+
+if [ "$variant" = orig ]; then
+    cp "$db" "$dir/db.$ext"
+elif [ ! -f "$dir/db.$ext" ] || [ "${KEEP_DB:-0}" = 0 ]; then
+    DOTNET_ROOT=${DOTNET_ROOT:-$HOME/.dotnet} "$idbdump" "$db" --write "$dir/db.$ext" "$@" \
+        > "$dir/write.txt" 2>&1 || { cat "$dir/write.txt"; exit 2; }
+fi
+cp "$dir/db.$ext" "$wintemp/db.$ext"
+
+script=$(wslpath -w "$repo/scripts/groundtruth/export.py")
+code=0
+run() {
+    timeout "${IDA_TIMEOUT:-1800}" "$idat" -A -a -L"$(wslpath -w "$wintemp")\\ida.log" \
+        -S"\"$script\" \"$(wslpath -w "$dir/export")\"" "$(wslpath -w "$1")" || code=$?
+}
+run "$wintemp/db.$ext"
+# A 32-bit .idb is converted to .i64 first and the script does not run; run it on the result.
+if [ ! -f "$dir/export/info.json" ] && [ -f "$wintemp/db.i64" ]; then
+    run "$wintemp/db.i64"
+fi
+cp "$wintemp/ida.log" "$dir/ida.log" 2>/dev/null || : > "$dir/ida.log"
+rm -rf "$wintemp"
+
+# Lines IDA prints when it finds damage, repairs, or refuses a database.
+problems=$(grep -inE 'corrupt|repair|damag|inconsist|checksum|crc|bad |broken|wrong|error|fatal|cannot|can.t|failed|unexpected|abort' \
+    "$dir/ida.log" | grep -v 'Hex-Rays Decompiler plugin' | head -20 || true)
+[ -f "$dir/export/error.txt" ] && problems="$problems
+export.py: $(tail -1 "$dir/export/error.txt")"
+
+ref=$work/ida-validate/$name/orig/export
+if [ "$variant" = orig ]; then
+    diffs=reference
+elif [ -f "$ref/info.json" ]; then
+    diffs=$(diff -rq "$ref" "$dir/export" | sed 's|.*/||; s| differ||' | tr '\n' ' ' || true)
+    [ -z "$diffs" ] && diffs=same
+else
+    diffs="no reference (run variant orig first)"
+fi
+
+{
+    echo "name=$name variant=$variant exit=$code export=$diffs"
+    [ -n "$problems" ] && echo "log: $problems"
+} | tee "$dir/result.txt"
+[ "$code" = 0 ] && [ -z "$problems" ] && { [ "$diffs" = same ] || [ "$diffs" = reference ]; }
