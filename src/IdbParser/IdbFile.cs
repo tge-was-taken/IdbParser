@@ -33,6 +33,7 @@ public sealed unsafe class IdbFile : IDisposable
     private EntryPointTable? entryPoints;
     private ImportTable? imports;
     private TilFile? localTypes;
+    private FileRegion[]? layout;
     private bool disposed;
 
     private IdbFile(string path, MappedFile file, IdbHeader header, IdbOpenOptions options)
@@ -60,6 +61,17 @@ public sealed unsafe class IdbFile : IDisposable
             mapped.Dispose();
             throw;
         }
+    }
+
+    /// <summary>Regions of the file in offset order; their lengths sum to <see cref="FileLength"/>.</summary>
+    public ReadOnlySpan<FileRegion> GetLayout() => GetOrCreate(ref layout, () => FileLayout.Build(Header, file.Pointer, file.Length));
+
+    /// <summary>File bytes through the mapping, for example the bytes of a <see cref="FileRegion"/>.</summary>
+    public ReadOnlySpan<byte> GetFileBytes(long offset, int length)
+    {
+        if ((ulong)offset > (ulong)file.Length || (ulong)length > (ulong)(file.Length - offset))
+            throw new ArgumentOutOfRangeException(nameof(offset), $"range 0x{offset:X}+0x{length:X} outside the file");
+        return new ReadOnlySpan<byte>(file.Pointer + offset, length);
     }
 
     /// <summary>Returns the uncompressed section, or null when the database has none.</summary>

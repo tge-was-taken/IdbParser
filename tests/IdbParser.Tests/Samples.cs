@@ -15,6 +15,19 @@ internal static class Samples
 
     public static string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures", name);
 
+    /// <summary>File names of every sample database in the work folder, or the fixtures when it is missing.</summary>
+    public static IEnumerable<string> All()
+    {
+        string[] folders = [Path.Combine(WorkFolder, "samples"), Path.Combine(WorkFolder, "refs/idb-rs/resources/idbs")];
+        var names = folders.Where(Directory.Exists)
+            .SelectMany(folder => Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
+            .Where(path => path.EndsWith(".i64", StringComparison.Ordinal) || path.EndsWith(".idb", StringComparison.Ordinal))
+            .Select(path => Path.GetFileName(path))
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        return names.Count > 0 ? names : [CtData, M507Snapshot, NotepadZstd];
+    }
+
     /// <summary>Fixture if present, else a sample under the work folder; skips the test when neither exists.</summary>
     public static string Get(string name)
     {
@@ -26,6 +39,9 @@ internal static class Samples
             Path.Combine(WorkFolder, "samples", name),
             Path.Combine(WorkFolder, "refs/idb-rs/resources/idbs/kernel32", name),
             Path.Combine(WorkFolder, "refs/idb-rs/resources/idbs", name),
+            Path.Combine(WorkFolder, "refs/idb-rs/resources/idbs/ls", name),
+            Path.Combine(WorkFolder, "refs/idb-rs/resources/idbs/local", name),
+            Path.Combine(WorkFolder, "refs/idb-rs/resources/idbs/y0da-new", name),
             Path.Combine(WorkFolder, "refs/python-idb/tests/data", name),
         ];
         foreach (string path in candidates)

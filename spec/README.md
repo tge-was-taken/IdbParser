@@ -19,6 +19,7 @@ Every fact carries a source tag.
 | [sdk] | HexRaysSA/ida-sdk `src/include/*.hpp` (MIT, 04c0a98) https://github.com/HexRaysSA/ida-sdk; header named per row |
 | [IL] | Interrupt Labs, "Converting IDA DB to VxWorks .sym" (IDA 7.7) https://www.interruptlabs.co.uk/articles/converting-ida-db-to-vxworks-sym |
 | [HR] | Hex-Rays IDA 9.1 release notes https://docs.hex-rays.com/release-notes/9_1 |
+| [zstd] | RFC 8878, Zstandard compression https://www.rfc-editor.org/rfc/rfc8878 |
 
 Facts marked only with a source tag have no sample that confirms them.
 "Unknown" means no source explains the field.
@@ -142,7 +143,7 @@ byte-exact comparisons use the decompressed bytes.
 | Off | Size | Field | Src |
 |---|---|---|---|
 | 0x06 | u64 | header size, 0x6D | V:np_u, ctdata, m507dll |
-| 0x0E | u64 | data stream offset (0xED, 0xF5 with one snapshot record) | V:np_u, m507dll |
+| 0x0E | u64 | data stream offset: 0xED + 8 x snapshot records (0xF5 with one); the header ends there | V:all v910 |
 | 0x16 | u32 | unknown; 0 in 6 of 7 v910 samples, 6 in m507dll (a snapshot) | V:all v910 |
 | 0x20 | u8 | compression of the whole stream: 0 none, 3 zstd | [py] [rs], V:np_u, np_z |
 | 0x21 | 6 x u64 | uncompressed sizes in stream order: id0, id1, nam, seg, til, id2 | [py], V:all v910 |
@@ -160,7 +161,11 @@ then a u32 CRC32 of all preceding uncompressed stream bytes ([py], V:np_z
 computed 0x30adead2 = stored, V:np_u uncompressed stream computed 0x62598F04
 = stored). An uncompressed file ends right after the CRC (V:all uncompressed
 v910 samples). With zstd the stream is one or more
-zstd frames; [py] says a new frame starts every 32 MiB of input. A compressed
+zstd frames; [py] says a new frame starts every 32 MiB of input. The end of the
+compressed stream follows from the frame and block headers alone (frame
+header descriptor, then 3-byte block headers with size and last-block bit)
+([zstd]); in every zstd sample the frames end exactly at the end of the file
+(V:np_z, kernel32-v6.6-migr-v9.1, y0da-new-v8.3-migr-v9.1). A compressed
 file has no random access: reaching TIL or ID2 means decompressing everything
 before it ([rs]).
 
