@@ -271,7 +271,7 @@ public sealed unsafe partial class IdbFile : IDisposable
         }
     }
 
-    public SegmentTable Segments => GetOrCreate(ref segments, () => new SegmentTable(Netnodes));
+    public SegmentTable Segments => GetOrCreate(ref segments, () => new SegmentTable(Netnodes, this));
 
     // Folder records have the flags field from IDA 7.7 on; IDA 9.1+ saves write that form too.
     internal bool FoldersReadable => Info.DatabaseVersion >= DirTree.FirstVersion || Header.Version == HeaderVersion.V910;

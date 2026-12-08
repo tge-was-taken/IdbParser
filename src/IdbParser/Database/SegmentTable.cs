@@ -59,10 +59,12 @@ public sealed partial class SegmentTable
     private readonly NetnodeStore store;
     private readonly NamedNode segsLookup;
     private readonly NamedNode stringsLookup;
+    private readonly IdbFile? owner;
 
-    internal SegmentTable(NetnodeStore store)
+    internal SegmentTable(NetnodeStore store, IdbFile? owner = null)
     {
         this.store = store;
+        this.owner = owner;
         segsLookup = new NamedNode(store, "$ segs");
         stringsLookup = new NamedNode(store, "$ segstrings");
     }

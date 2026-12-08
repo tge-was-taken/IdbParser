@@ -162,6 +162,27 @@ public sealed class DatabaseInfo
         }
     }
 
+    /// <summary>
+    /// Widens min_ea and max_ea of the packed idainfo to cover [start, end), as IDA does when a
+    /// segment is added or grows (spec: Segment edits).
+    /// </summary>
+    internal static void IncludeRange(NetnodeStore store, ulong start, ulong end)
+    {
+        if (!store.TryGetRootNodeId(out ulong rootId) || !IsPackedLayout(store))
+            throw new NotSupportedException("the database has no packed idainfo record");
+        var root = store.GetNode(rootId);
+        if (!root.TryGetSupval(InfoIndex, out var record))
+            throw new NotSupportedException("the database has no packed idainfo record");
+        var info = IdaInfo.Parse(record, store.WordSize, GetUpgradeFlags(store));
+        var buffer = new byte[RecordWriter.GetMaxIdaInfoLength(info, store.WordSize)];
+        if (!buffer.AsSpan(0, RecordWriter.WriteIdaInfo(info, store.WordSize, buffer)).SequenceEqual(record))
+            throw new NotSupportedException("the idainfo record does not re-encode to its stored bytes");
+        if (start >= info.MinEa && end <= info.MaxEa)
+            return;
+        info.IncludeRange(start, end);
+        root.SetSupval(InfoIndex, buffer.AsSpan(0, RecordWriter.WriteIdaInfo(info, store.WordSize, buffer)));
+    }
+
     private static bool IsPackedLayout(NetnodeStore store) => (GetUpgradeFlags(store) & PackedInfoBit) != 0;
 
     private static ulong GetUpgradeFlags(NetnodeStore store) =>

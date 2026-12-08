@@ -93,6 +93,24 @@ internal static class EditScript
                 case "segsreg":
                     idb.Segments.SetDefaultRegister(FindSegment(idb, ea, path, lineNumber), (int)Arg(text, 0), Arg(text, 1));
                     break;
+                case "segadd":
+                    {
+                        uint bits = (uint)Arg(text, 2);
+                        idb.Segments.Add(ea, Arg(text, 0), Word(text, 3, path, lineNumber), Word(text, 4, path, lineNumber), (uint)Arg(text, 1), bits == 0 ? null : bits);
+                        break;
+                    }
+                case "segdel":
+                    idb.Segments.Delete(FindSegment(idb, ea, path, lineNumber));
+                    break;
+                case "segstart":
+                    idb.Segments.SetStart(FindSegment(idb, ea, path, lineNumber), Arg(text, 0));
+                    break;
+                case "segend":
+                    idb.Segments.SetEnd(FindSegment(idb, ea, path, lineNumber), Arg(text, 0));
+                    break;
+                case "segbits":
+                    idb.Segments.SetBitness(FindSegment(idb, ea, path, lineNumber), (uint)Arg(text, 0));
+                    break;
                 case "code" or "opoff":
                     throw new NotSupportedException($"{path}:{lineNumber}: {parts[0]} needs the processor module (instruction decoding, xrefs); not supported");
                 default:

@@ -47,7 +47,11 @@ public sealed class FlagTable
     private readonly Section? id1;
     private readonly Section? id2;
     private readonly int wordSize;
-    private readonly FlagRange[] ranges;
+    // Ranges as read (offsets into the stored section) and as they are now; they differ after
+    // AddId1Range, which also lays the current ranges out again.
+    private readonly FlagRange[] storedRanges;
+    private FlagRange[] ranges;
+    private bool rangesChanged;
     private readonly Id1Header id1Header;
     private SparseFlags[]? sparse;
     private Id2Layout? id2Layout;
@@ -60,7 +64,8 @@ public sealed class FlagTable
         this.id1 = id1;
         this.id2 = id2;
         this.wordSize = wordSize;
-        ranges = id1 is null ? [] : ReadRanges(id1, wordSize, out id1Header);
+        storedRanges = id1 is null ? [] : ReadRanges(id1, wordSize, out id1Header);
+        ranges = storedRanges;
     }
 
     /// <summary>ID1 header as stored; default when there is no ID1 section.</summary>
@@ -111,7 +116,7 @@ public sealed class FlagTable
     public ReadOnlySpan<SparseFlags> SparseEntries => sparse ??= ReadSparse(id2, wordSize, out id2Layout);
 
     /// <summary>ID1 flag words were changed since open.</summary>
-    internal bool HasId1Edits => id1Edits is not null;
+    internal bool HasId1Edits => id1Edits is not null || rangesChanged;
 
     /// <summary>ID2 entries were changed since open.</summary>
     internal bool HasId2Edits { get; private set; }
@@ -125,19 +130,41 @@ public sealed class FlagTable
         long count = (long)(range.End - range.Start);
         if (count > int.MaxValue / 4)
             throw new InvalidOperationException("range too large for one span");
-        var stored = MemoryMarshal.Cast<byte, uint>(id1!.GetSpan(range.Offset, (int)count * 4));
-        if (id1Edits is null)
-            return stored;
         var copy = merged;
         if (copy is not null && copy.Range == range)
             return copy.Words;
         uint[]? words = null;
-        foreach (var (ea, flags) in id1Edits)
+        ReadOnlySpan<uint> stored;
+        ulong rangeStart = range.Start, rangeEnd = range.End;
+        int index = Array.FindIndex(storedRanges, r => r.Start == rangeStart && r.End == rangeEnd);
+        if (index >= 0)
         {
-            if (ea < range.Start || ea >= range.End)
-                continue;
-            words ??= stored.ToArray();
-            words[ea - range.Start] = flags;
+            stored = MemoryMarshal.Cast<byte, uint>(id1!.GetSpan(storedRanges[index].Offset, (int)count * 4));
+        }
+        else
+        {
+            words = new uint[count];
+            foreach (var r in storedRanges)
+            {
+                ulong start = Math.Max(r.Start, range.Start), end = Math.Min(r.End, range.End);
+                if (start >= end)
+                    continue;
+                var part = MemoryMarshal.Cast<byte, uint>(id1!.GetSpan(r.Offset + (long)(start - r.Start) * 4, (int)(end - start) * 4));
+                part.CopyTo(words.AsSpan((int)(start - range.Start)));
+            }
+            stored = words;
+        }
+        if (id1Edits is null && words is null)
+            return stored;
+        if (id1Edits is not null)
+        {
+            foreach (var (ea, flags) in id1Edits)
+            {
+                if (ea < range.Start || ea >= range.End)
+                    continue;
+                words ??= stored.ToArray();
+                words[ea - range.Start] = flags;
+            }
         }
         if (words is null)
             return stored;
@@ -198,6 +225,73 @@ public sealed class FlagTable
         id1Edits ??= [];
         id1Edits[ea] = value;
         merged = null;
+    }
+
+    /// <summary>
+    /// Makes [<paramref name="start"/>, <paramref name="end"/>) part of ID1 with zero flag words, as
+    /// IDA does for a new or grown segment: a range that ends at start or begins at end grows,
+    /// otherwise a new range is added. Ranges are then laid out in address order from 0x2000.
+    /// </summary>
+    internal void AddId1Range(ulong start, ulong end)
+    {
+        if (id1 is null || !id1Header.IsVaStar)
+            throw new NotSupportedException("ID1 ranges are only added in the VA* form");
+        if (start >= end)
+            throw new ArgumentOutOfRangeException(nameof(end));
+        if (OverlapsId1(start, end) || OverlapsId2(start, end))
+            throw new InvalidOperationException($"0x{start:X}-0x{end:X} already has flags");
+        var list = new List<FlagRange>(ranges);
+        int before = list.FindIndex(r => r.End == start);
+        int after = list.FindIndex(r => r.Start == end);
+        if (before >= 0 && after >= 0)
+            throw new NotSupportedException($"0x{start:X}-0x{end:X} joins two ID1 ranges; IDA's result was not observed");
+        if (before >= 0)
+            list[before] = list[before] with { End = end };
+        else if (after >= 0)
+            list[after] = list[after] with { Start = start };
+        else
+            list.Add(new FlagRange(start, end, 0));
+        list.Sort(static (a, b) => a.Start.CompareTo(b.Start));
+        long offset = PageSize;
+        for (int i = 0; i < list.Count; i++)
+        {
+            list[i] = list[i] with { Offset = offset };
+            offset += (long)(list[i].End - list[i].Start) * 4;
+        }
+        ranges = [.. list];
+        rangesChanged = true;
+        merged = null;
+    }
+
+    /// <summary>Whether any address in [start, end) is in an ID1 range.</summary>
+    internal bool OverlapsId1(ulong start, ulong end)
+    {
+        foreach (var r in ranges)
+        {
+            if (r.Start < end && start < r.End)
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>Whether ID2 has an entry or a listed range in [start, end).</summary>
+    internal bool OverlapsId2(ulong start, ulong end)
+    {
+        var entries = SparseEntries;
+        int i = FindLastSparse(entries, end - 1);
+        if (i >= 0 && entries[i].Start >= start)
+            return true;
+        if (i >= 0 && entries[i].Length > 0 && entries[i].Start + entries[i].Length > start)
+            return true;
+        if (Id2Layout is { } layout)
+        {
+            foreach (var r in layout.FirstRanges.Concat(layout.SecondRanges))
+            {
+                if (r.Start < end && start < r.End)
+                    return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>ID2 entries added by edits, in address order; written after the entries the database kept.</summary>
@@ -311,7 +405,13 @@ public sealed class FlagTable
         {
             if (id1Edits is not null && id1Edits.TryGetValue(ea, out flags))
                 return true;
-            var range = ranges[index];
+            int stored = rangesChanged ? FindRange(storedRanges, ea) : index;
+            if (stored < 0)
+            {
+                flags = 0;
+                return true;
+            }
+            var range = storedRanges[stored];
             flags = BinaryPrimitives.ReadUInt32LittleEndian(id1!.GetSpan(range.Offset + (long)(ea - range.Start) * 4, 4));
             return true;
         }
@@ -355,7 +455,9 @@ public sealed class FlagTable
 
     public uint GetFlags(ulong ea) => TryGetFlags(ea, out uint flags) ? flags : 0;
 
-    private int FindRange(ulong ea)
+    private int FindRange(ulong ea) => FindRange(ranges, ea);
+
+    private static int FindRange(FlagRange[] ranges, ulong ea)
     {
         int lo = 0, hi = ranges.Length - 1;
         while (lo <= hi)

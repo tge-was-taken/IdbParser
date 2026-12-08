@@ -90,6 +90,13 @@ public sealed class IdaInfo
     public int Length { get; private set; }
 
     /// <summary>Parses a record that starts with "IDA"; throws InvalidDataException when the fields up to netdelta are cut short.</summary>
+    /// <summary>Widens MinEa and MaxEa to cover [start, end); they never shrink.</summary>
+    internal void IncludeRange(ulong start, ulong end)
+    {
+        MinEa = Math.Min(MinEa, start);
+        MaxEa = Math.Max(MaxEa, end);
+    }
+
     internal static IdaInfo Parse(ReadOnlySpan<byte> record, int word, ulong upgradeFlags)
     {
         const int headerLength = 5;

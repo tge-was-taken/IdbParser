@@ -48,6 +48,8 @@ public sealed class ItemTable
     private const uint TailValueMask = 0xFFF00000;
     private const int TailValueShift = 20;
     private const ulong MaxItemSize = 0x1000;
+    private const uint AlignType = 0xB;
+    private const ulong AlignAltval = 0x11;
 
     // Address node records that belong to the item and that IDA changes with it.
     private static readonly ulong[] ItemAltvals = [1, 3, 16, 17];
@@ -228,7 +230,7 @@ public sealed class ItemTable
     }
 
     // Items overlapping [ea, ea + count), each checked; throws before anything changes.
-    private List<(ulong Head, ulong End)> CollectItems(ulong ea, ulong count)
+    private List<(ulong Head, ulong End)> CollectItems(ulong ea, ulong count, bool allowAlign = false)
     {
         if (count == 0)
             throw new ArgumentOutOfRangeException(nameof(count));
@@ -241,7 +243,7 @@ public sealed class ItemTable
             uint f = flags.GetFlags(head);
             if (ByteFlags.IsHead(f))
             {
-                CheckRemovable(head, f);
+                CheckRemovable(head, f, allowAlign);
                 items.Add((head, end));
             }
             else if (ByteFlags.IsTail(f))
@@ -253,11 +255,12 @@ public sealed class ItemTable
         return items;
     }
 
-    private void CheckRemovable(ulong head, uint f)
+    private void CheckRemovable(ulong head, uint f, bool allowAlign)
     {
         if (ByteFlags.IsCode(f) && getFunctions().TryFindChunk(head, out var chunk))
             throw new InvalidOperationException($"0x{head:X} is code in the function chunk at 0x{chunk.Start:X}; IDA also updates its stack points or deletes the function");
-        if (ByteFlags.IsData(f) && (f >> 28) is 5 or 6 or 0xB or 0xC or 0xD)
+        bool align = allowAlign && IsAlign(f);
+        if (ByteFlags.IsData(f) && (f >> 28) is 5 or 6 or 0xB or 0xC or 0xD && !align)
             throw new NotSupportedException($"0x{head:X} is a string, struct, align or custom item whose type records are not updated");
         var node = store.GetNode(head + netDelta);
         for (int n = 0; n < 2 + ExtraOperandCount; n++)
@@ -270,7 +273,7 @@ public sealed class ItemTable
             throw new NotSupportedException($"0x{head:X} has outgoing xrefs, which IDA deletes with the item; that is not supported");
         foreach (ulong index in ItemAltvals)
         {
-            if (node.TryGetAltval(index, out _))
+            if (!(align && index == AlignAltval) && node.TryGetAltval(index, out _))
                 throw new NotSupportedException($"0x{head:X} has item altval {index} that IDA changes with the item");
         }
         foreach (ulong index in ItemSupvals)
@@ -289,13 +292,32 @@ public sealed class ItemTable
         return false;
     }
 
+    private static bool IsAlign(uint f) => ByteFlags.IsData(f) && f >> 28 == AlignType;
+
+    /// <summary>
+    /// Undefines every item overlapping [start, end) as a segment edit does: like
+    /// <see cref="Undefine"/>, and align items too, whose A 0x11 record IDA deletes with them.
+    /// Throws before any change when an item cannot be undefined.
+    /// </summary>
+    internal void UndefineForSegment(ulong start, ulong end)
+    {
+        if (start < end)
+            Clear(CollectItems(start, end - start, allowAlign: true));
+    }
+
     // Class and bits 20-31 go to zero; value, comment, name and xref bits stay. The instruction after
-    // the last undefined code item loses its flow bit.
+    // the last undefined code item loses its flow bit. An align item also loses its A 0x11 record.
     private void Clear(List<(ulong Head, ulong End)> items)
     {
         var flags = getFlags();
         foreach (var (head, end) in items)
         {
+            if (IsAlign(flags.GetFlags(head)))
+            {
+                var node = store.GetNode(head + netDelta);
+                if (node.TryGetAltval(AlignAltval, out _))
+                    node.DeleteAltval(AlignAltval);
+            }
             bool code = ByteFlags.IsCode(flags.GetFlags(head));
             for (ulong a = head; a < end; a++)
                 flags.SetId1Flags(a, flags.GetFlags(a) & ~(TailValueMask | ByteFlags.ClassMask));

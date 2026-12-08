@@ -39,6 +39,8 @@ public sealed partial class SegmentTable
         int index = strings.Values.FindIndex(s => s.AsSpan().SequenceEqual(text));
         if (index < 0)
         {
+            if (strings.Values.Exists(s => s.Length == 0))
+                throw new NotSupportedException("'$ segstrings' has a freed slot; which one IDA reuses depends on its session");
             strings.Values.Add(text);
             index = strings.Values.Count - 1;
             SaveStrings(strings);

@@ -42,6 +42,7 @@ Facts marked only with a source tag have no sample that confirms them.
 | Devil4.v910z | 9.3 | IDA2 | v910, zstd | a Devil4 copy loaded and saved by idat 9.3 `-P+` |
 | ctdata-types | 9.3 | IDA2 | v910 | a ctdata copy with 20 structs added by idat 9.3 (names with non-ASCII bytes) |
 | np_u-dt | 9.3 | IDA2 | v910 | an np_u copy with names folders `/A`, `/A/B`, `/C` made by idat 9.3 (`edits.py` mkdir and move) |
+| np_u-seg | 9.3 | IDA2 | v910 | an np_u copy with segment NEWSEG 0x140040000-0x140042000 and three data items made by idat 9.3 (`edits.py` segadd, data) |
 
 IDA 9.3 load tests run idat in batch mode on copies written by idbparser or
 changed in one field (`scripts/groundtruth/validate.sh`, `mutate.cs`); "I:name"
@@ -526,20 +527,55 @@ writes the same records for the attribute edits.
 
 Renaming a segment whose name string another segment also uses (np_u has two
 `.rdata` and two `.idata` segments on one id each) was not observed and is
-refused. Not implemented:
-- `set_segm_start` re-keys the `$ segs` record and the `$ srareas` tags a to f
-  (node 0xFF..12, keyed by segment start), deletes address node records at the
-  vacated addresses (np_u 0x140034000 lost its data xrefs from 0x140024DD0),
-  rewrites `$ dirtree/names` and the ID2 range lists; ID1 words stay.
-- `set_segm_end`: a grow returns false; a shrink rewrites the size and
-  `$ srareas`, and for `.pdata` deletes the data xrefs from the removed items and
-  clears the has-xref and dummy name bits on their targets (0xB00095CC to
-  0xB00005CC).
-- `add_segm` adds the record (name appended to `$ segstrings`, class id reused,
-  bitness 32, align 1, selector 0), a zero-filled ID1 range and `$ srareas` a to
-  f records. `del_segm` removes the record and makes the items unexplored
-  (0x6000F520 to 0x00009120).
-- `set_segm_addressing` (bitness).
+refused. A class string is appended only when `$ segstrings` has no freed
+(empty) slot; IDA reuses freed slots in an order kept in its session (I:np_u-seg
+e12: after freeing ids 0x0D and 0x0E, the next class got 0x0D and the name 0x0E),
+so the library refuses to add a string then.
+
+#### Segment register ranges (`N$ srareas`)
+
+Node `$ srareas` keeps the segment register ranges (sdk `segregs.hpp`
+sreg_range_t). One supval per range, tag `'a'` + register number, index = range
+start; the value is `ea start, ea size, ea value, dd tag`, tag 3 = SR_auto
+(V:np_u: `a 0x140037000` = `FF40037000 01 A000 00 00 00 03`, start 0x140037000,
+size 0x2000, value 0, tag 3). np_u (metapc) has tags a to f, one range per
+segment and register except `d` (ds) of `.text`, split at 0x1400019C0. The value
+is the segment record's stored default register value for that register
+(HEADER `d` = 8, its record register 3 = 8) (V:np_u, I:np_u-seg).
+
+#### Structure edits
+
+Observed with the IDAPython calls on copies of np_u and np_u-seg (np_u plus a
+segment NEWSEG 0x140040000-0x140042000 with data items, made by IDA; runs
+ida-validate/t15/s2 e1 to e13), diffing the saved databases. The library writes
+the same ID0 records and ID1 words; all runs give export=same in validate.sh.
+
+| Call | Stored changes |
+|---|---|
+| `set_segm_end`, shrink | record size, `$ srareas` sizes; every item overlapping the removed range is undefined whole, as `del_items` does (I:np_u e7: the align item 0x140000340 crossing the new end becomes 0x100 words and loses its A 0x11 record); the ID1 range is kept, flag words outside the segment stay |
+| `set_segm_end`, grow into free space | record size, `$ srareas` sizes, the ID1 range grows with zero words (I:np_u-seg e5: 0x140040000-0x140043000), idainfo max_ea grows |
+| `set_segm_start` | record and `$ srareas` re-keyed to the new start (old keys deleted); a shrink undefines the items over the vacated range (I:e2); a grow extends the ID1 range at the front, the words keep their addresses (I:e6) |
+| `set_segm_addressing` | record bitness; every item of the segment is undefined (I:e4) |
+| `del_segm(ea, 0)` | record and the segment's `$ srareas` records deleted; items undefined; the ID1 range is kept; name and class strings no other segment uses become empty, and empty strings at the end of `$ segstrings` are dropped (I:e3, e11: end id back to 0x0C; e10: freed id 0x0C in the middle stays as length 0) |
+| `add_segm(0, start, end, name, class, 0)` on metapc | record: name and class reused when the string exists (`.rdata`, CODE), else appended name first; orgbase 0, flags 0, align 1 (saRelByte), combination 2 (scPub), selector 0, bitness 1 by default (32-bit on np_u), 16 registers with only register 3 (ds) = 1 (selector + 1), color default; type from the class: CODE 2, DATA and CONST 3, BSS 9, XTRN 1, others 0 (I:e10). `$ srareas` a to f with that register value and tag 3. ID1: a range ending at start grows (e8), else a new range; ranges are laid out again in address order from 0x2000 (e13: a range below the others moves them up by its size). idainfo min_ea and max_ea widen; they never shrink on delete or shrink (I:e3, e7) |
+
+IDA also records the changed range in two unnamed nodes (0xFF..43 and 0xFF..4A
+on np_u, A records keyed by the range end holding start + 1), the auto-analysis
+queues; their ids are not found from any name or record, so the library does not
+write them (the edited database then has no analysis pending for the range).
+
+Refused, because IDA changes data the library does not maintain the same way:
+- ranges that leave a segment (shrink, delete, start moved up) or change
+  bitness and hold names, comments, xrefs or any other address node record but
+  A 0x11 of an align item: IDA deletes them and the xrefs on the other side
+  (I:seg1, seg2 .pdata, seg3 .rdata delete); also function chunks and entry
+  points in the range;
+- segments with ID2 flags (IDA rewrites the ID2 range lists, I:seg1);
+- more than one register range of a tag in the segment (not observed);
+- growth into a range that is partly in ID1, or that joins two ID1 ranges;
+- STACK segments (IDA drops the name and sets combination 5, I:e10), other
+  processors than metapc (the ds value comes from the processor), freed string
+  slots, and the `Va*` ID1 form for new ranges.
 
 ### Names and comments
 

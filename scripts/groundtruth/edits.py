@@ -18,7 +18,7 @@
 #   towner TAIL EA      make the function at EA the owner of the tail at TAIL
 #   frame EA FRSIZE FRREGS ARGSIZE  set the frame sizes of the function at EA
 #   fflags EA FLAGS     set the function flags
-#   segadd EA END NAME CLASS PERM BITS  create the segment [EA, END)
+#   segadd EA END PERM BITS NAME CLASS  create the segment [EA, END); BITS 0 keeps the default
 #   segdel EA           delete the segment holding EA
 #   segstart EA START   move the start of the segment holding EA
 #   segend EA END       move the end of the segment holding EA
