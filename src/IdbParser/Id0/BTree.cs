@@ -1,0 +1,216 @@
+using System.Buffers.Binary;
+
+namespace IdbParser.Id0;
+
+public enum SeekMode : byte
+{
+    Equal,
+    GreaterOrEqual,
+    Greater,
+    LessOrEqual,
+    Less,
+}
+
+/// <summary>Page counts and record counts from a walk over every tree page.</summary>
+public readonly record struct BTreeStats(int Depth, long IndexPages, long LeafPages, long IndexRecords, long LeafRecords)
+{
+    public long Records => IndexRecords + LeafRecords;
+}
+
+/// <summary>
+/// Read-only view of the ID0 B-tree. Keys sort as unsigned bytes. Spans returned by lookups
+/// and cursors point into section memory and stay valid while the <see cref="IdbFile"/> is open.
+/// </summary>
+public sealed unsafe class BTree
+{
+    /// <summary>Largest full key a cursor can rebuild; the format limit is 512 bytes.</summary>
+    public const int MaxKeyLength = 1024;
+
+    internal const int MaxDepth = 32;
+
+    private readonly Section section;
+    private readonly PageFormat format;
+    private readonly long sectionPages;
+    private BTreeCursor? cachedCursor;
+
+    internal BTree(Section section)
+    {
+        this.section = section;
+        var head = section.GetSpan(0, (int)Math.Min(section.Length, 0x40));
+        if (head.Length >= 0x19 && head.Slice(0x13, 6).SequenceEqual("B-tree"u8))
+            Version = head.Slice(0x13).StartsWith("B-tree v 1.6"u8) ? BTreeVersion.V16 : BTreeVersion.V20;
+        else if (head.Length >= 0x19 && head.Slice(0x0D, 12).SequenceEqual("B-tree v 1.5"u8))
+            Version = BTreeVersion.V15;
+        else
+            throw new InvalidDataException("ID0 has no B-tree magic");
+
+        if (Version == BTreeVersion.V20 && !head.Slice(0x13).StartsWith("B-tree v2"u8))
+            throw new NotSupportedException("unknown ID0 B-tree version");
+
+        if (Version == BTreeVersion.V15)
+        {
+            FirstFreePage = BinaryPrimitives.ReadUInt16LittleEndian(head);
+            PageSize = BinaryPrimitives.ReadUInt16LittleEndian(head[0x02..]);
+            RootPage = BinaryPrimitives.ReadUInt16LittleEndian(head[0x04..]);
+            RecordCount = BinaryPrimitives.ReadUInt32LittleEndian(head[0x06..]);
+            PageCount = BinaryPrimitives.ReadUInt16LittleEndian(head[0x0A..]);
+        }
+        else
+        {
+            FirstFreePage = BinaryPrimitives.ReadUInt32LittleEndian(head);
+            PageSize = BinaryPrimitives.ReadUInt16LittleEndian(head[0x04..]);
+            RootPage = BinaryPrimitives.ReadUInt32LittleEndian(head[0x06..]);
+            RecordCount = BinaryPrimitives.ReadUInt32LittleEndian(head[0x0A..]);
+            PageCount = BinaryPrimitives.ReadUInt32LittleEndian(head[0x0E..]);
+        }
+
+        if (PageSize < 0x40)
+            throw new InvalidDataException($"ID0 page size {PageSize} is too small");
+        format = PageFormat.Get(Version);
+        sectionPages = section.Length / PageSize;
+        if (RootPage != 0 && RootPage >= sectionPages)
+            throw new InvalidDataException("ID0 root page outside the section");
+    }
+
+    public BTreeVersion Version { get; }
+    public int PageSize { get; }
+    public uint RootPage { get; }
+
+    /// <summary>Record count from the tree header.</summary>
+    public uint RecordCount { get; }
+
+    /// <summary>Pages in use from the tree header, excluding page 0.</summary>
+    public uint PageCount { get; }
+
+    public uint FirstFreePage { get; }
+
+    /// <summary>Pages that fit in the section, including page 0 and free pages.</summary>
+    public long SectionPageCount => sectionPages;
+
+    internal PageFormat Format => format;
+
+    internal Page GetPage(uint number)
+    {
+        if (number == 0 || number >= sectionPages)
+            Page.ThrowCorrupt(number, "page number outside the section");
+        return new Page(new ReadOnlySpan<byte>(section.Pointer + (long)number * PageSize, PageSize), format, number);
+    }
+
+    internal byte* GetPagePointer(uint number) => section.Pointer + (long)number * PageSize;
+
+    public bool ContainsKey(scoped ReadOnlySpan<byte> key) => TryGetValue(key, out _);
+
+    /// <summary>Point lookup without a cursor; allocates nothing.</summary>
+    public bool TryGetValue(scoped ReadOnlySpan<byte> key, out ReadOnlySpan<byte> value)
+    {
+        value = default;
+        uint pageNumber = RootPage;
+        if (pageNumber == 0)
+            return false;
+
+        Span<byte> keyBuffer = stackalloc byte[MaxKeyLength];
+        for (int depth = 0; depth < MaxDepth; depth++)
+        {
+            var page = GetPage(pageNumber);
+            if (!page.IsLeaf)
+            {
+                int lo = 0, hi = page.Count;
+                while (lo < hi)
+                {
+                    int mid = (int)((uint)(lo + hi) >> 1);
+                    int cmp = page.GetStoredKey(mid).SequenceCompareTo(key);
+                    if (cmp < 0)
+                        lo = mid + 1;
+                    else if (cmp > 0)
+                        hi = mid;
+                    else
+                    {
+                        value = page.GetValue(mid);
+                        return true;
+                    }
+                }
+                pageNumber = page.GetChildOfSlot(lo);
+                continue;
+            }
+
+            int keyLength = 0;
+            for (int i = 0; i < page.Count; i++)
+            {
+                keyLength = ApplyLeafEntry(page, i, keyBuffer, keyLength, out int valueStart, out int valueLength);
+                int cmp = keyBuffer[..keyLength].SequenceCompareTo(key);
+                if (cmp == 0)
+                {
+                    value = page.Data.Slice(valueStart, valueLength);
+                    return true;
+                }
+                if (cmp > 0)
+                    return false;
+            }
+            return false;
+        }
+        Page.ThrowCorrupt(pageNumber, "tree deeper than the depth limit");
+        return false;
+    }
+
+    /// <summary>Rebuilds the key of leaf entry <paramref name="entry"/> in <paramref name="keyBuffer"/>, which holds the previous key.</summary>
+    internal static int ApplyLeafEntry(in Page page, int entry, Span<byte> keyBuffer, int previousLength, out int valueStart, out int valueLength)
+    {
+        int indent = page.GetIndent(entry);
+        page.GetRecord(entry, out int keyStart, out int suffixLength, out valueStart, out valueLength);
+        if (indent > previousLength)
+            Page.ThrowCorrupt(page.Number, "leaf indent longer than the previous key");
+        int length = indent + suffixLength;
+        if (length > keyBuffer.Length)
+            Page.ThrowCorrupt(page.Number, "key longer than the key limit");
+        page.Data.Slice(keyStart, suffixLength).CopyTo(keyBuffer[indent..]);
+        return length;
+    }
+
+    public BTreeCursor CreateCursor() => new(this);
+
+    internal BTreeCursor RentCursor() => Interlocked.Exchange(ref cachedCursor, null) ?? new BTreeCursor(this);
+
+    internal void ReturnCursor(BTreeCursor cursor)
+    {
+        cursor.Reset();
+        Volatile.Write(ref cachedCursor, cursor);
+    }
+
+    /// <summary>All records in ascending key order.</summary>
+    public BTreeRangeEnumerator EnumerateAll() => new(this, [], [], BTreeRangeEnumerator.RangeKind.All);
+
+    /// <summary>Records whose key starts with <paramref name="prefix"/>.</summary>
+    public BTreeRangeEnumerator EnumeratePrefix(ReadOnlySpan<byte> prefix) => new(this, prefix, [], BTreeRangeEnumerator.RangeKind.Prefix);
+
+    /// <summary>Records with <paramref name="start"/> &lt;= key &lt; <paramref name="end"/>.</summary>
+    public BTreeRangeEnumerator EnumerateRange(ReadOnlySpan<byte> start, ReadOnlySpan<byte> end) => new(this, start, end, BTreeRangeEnumerator.RangeKind.Range);
+
+    /// <summary>Walks every page reachable from the root; reads page headers only.</summary>
+    public BTreeStats ComputeStats()
+    {
+        if (RootPage == 0)
+            return default;
+        long indexPages = 0, leafPages = 0, indexRecords = 0, leafRecords = 0;
+        int maxDepth = 0;
+        var stack = new Stack<(uint Page, int Depth)>();
+        stack.Push((RootPage, 1));
+        while (stack.TryPop(out var item))
+        {
+            if (item.Depth > MaxDepth)
+                Page.ThrowCorrupt(item.Page, "tree deeper than the depth limit");
+            maxDepth = Math.Max(maxDepth, item.Depth);
+            var page = GetPage(item.Page);
+            if (page.IsLeaf)
+            {
+                leafPages++;
+                leafRecords += page.Count;
+                continue;
+            }
+            indexPages++;
+            indexRecords += page.Count;
+            for (int slot = 0; slot <= page.Count; slot++)
+                stack.Push((page.GetChildOfSlot(slot), item.Depth + 1));
+        }
+        return new BTreeStats(maxDepth, indexPages, leafPages, indexRecords, leafRecords);
+    }
+}
