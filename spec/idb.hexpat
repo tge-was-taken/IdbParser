@@ -338,9 +338,11 @@ struct IndexEntry15 {
     g_page_base = page_base;
 };
 
+// run: following entries in this page with the same indent, not counting the
+// page's last entry; stale on pages edited after they were written.
 struct LeafEntry20 {
     u16 indent;
-    u16 unknown;
+    u16 run;
     u16 record_offset;
     LeafRecord<indent> record @ g_page_base + record_offset;
     record_key_seen(record.full_key);
@@ -348,8 +350,8 @@ struct LeafEntry20 {
 
 struct LeafEntry16 {
     u8 indent;
-    u8 unknown_1;
-    u16 unknown_2;
+    u8 run;
+    u16 zero;
     u16 record_offset;
     LeafRecord<indent> record @ g_page_base + record_offset;
     record_key_seen(record.full_key);
@@ -397,7 +399,7 @@ struct BTreePage {
         u16 tail_unknown;
     else
         u32 tail_unknown;
-    u16 free_offset;
+    u16 free_offset;      // lowest record offset; records end at the page end
 };
 
 struct BTreeHeader {
@@ -417,6 +419,16 @@ struct BTreeHeader {
         u8 unknown;
     }
     char magic[];         // "B-tree v2" or "B-tree v 1.6 (C) Pol 1990"
+    if (g_btree == BTreeVersion::V20)
+        u8 unknown_after_magic;   // 0x01 at 0x1D; rest of page 0 is zero
+};
+
+// Free-page directory at `first_free_page`. Each listed page holds u32 0,
+// u32 directory page number, then zero bytes.
+struct FreeDirectory {
+    u32 count;
+    u32 unknown;          // 0 in all samples
+    u32 pages[count];
 };
 
 u64 g_header_records = 0;
@@ -438,6 +450,8 @@ struct Id0Section {
     g_header_records = header.record_count;
     g_pages_parsed = 0;
     g_records_parsed = 0;
+    if (header.first_free_page != 0 && g_btree != BTreeVersion::V15)
+        FreeDirectory free_pages @ g_id0_base + u128(header.first_free_page) * g_page_size;
     if (header.root_page != 0)
         BTreePage root @ g_id0_base + u128(header.root_page) * g_page_size;
 };

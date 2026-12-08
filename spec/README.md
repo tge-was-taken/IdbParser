@@ -64,12 +64,12 @@ Facts marked only with a source tag have no sample that confirms them.
 | Off | Size | Field | Src |
 |---|---|---|---|
 | 0x06 | 5 x u32 | offsets of id0, id1, nam, seg, til | [py] [rs], V:kernel32-v5.0, kernel32-v6.3 |
-| 0x20 | u32 | unknown, nonzero in some v3 files | [rs] |
+| 0x20 | u32 | unknown, nonzero in some v3 files; 0 in all v1 and v4 samples | [rs], V:kernel32-v5.0, kernel32-v6.3 |
 | 0x24 | 5 x u32 | checksums of id0, id1, nam, seg, til | [py] [rs] |
 | 0x38 | u32 | id2 offset | [py] |
 | 0x3C | u16 (v1), u32 (v3, v4) | id2 checksum | [py]; v1 header size 0x3E V:kernel32-v5.0 (id0 at 0x3E) |
 | 0x40 | u32 (v4) | description offset, 0x5C | V:kernel32-v6.3 |
-| 0x44 | 2 x u32 (v4) | unknown | V:kernel32-v6.3 |
+| 0x44 | 2 x u32 (v4) | unknown, 0 in both v4 samples | V:kernel32-v6.3 |
 | 0x4C | 16 (v4) | opaque value | V:kernel32-v6.3 |
 | 0x5C | 128 (v4) | description text; id0 follows at 0xDC | V:kernel32-v6.3 |
 
@@ -84,7 +84,7 @@ offset 0, so this is undecided.
 |---|---|---|---|
 | 0x06 | u64 | id0 offset | [py] [rs] [IL], V:Devil4 |
 | 0x0E | u64 | id1 offset | same |
-| 0x16 | u32 | unknown; 0, 2, or 4 on automatic snapshots | V:Devil4 and its snapshot |
+| 0x16 | u32 | unknown; 0 in 38 of 44 v5/v6 samples, 2 in madame, FlawedGrace, ComRAT-Orchestrator, gcc, injected64, 4 in the Devil4 snapshot | V:all v5/v6 |
 | 0x20 | u64 | nam offset | [py] [rs], V:Devil4 |
 | 0x28 | u64 | seg offset, 0 in every sample | V:all v6 |
 | 0x30 | u64 | til offset | [py] [rs], V:Devil4 |
@@ -92,7 +92,7 @@ offset 0, so this is undecided.
 | 0x4C | u64 | id2 offset | [py], V:Devil4 |
 | 0x54 | u32 | CRC32 of id2 ([IL] puts it at 0x50, wrong) | [py], V:Devil4 |
 | 0x58 | u32 | description offset, 0x7C | V:Devil4 |
-| 0x5C | u32 | 0 | V:Devil4 |
+| 0x5C | u32 | 0 | V:all v5/v6 |
 | 0x60 | u64 | snapshot record list offset (0xFC) or 0 | V:Devil4 snapshot |
 | 0x68 | u32 | snapshot record count | V:Devil4 snapshot |
 | 0x6C | 16 | opaque value; not the input MD5 | V:np_u (Root Node S 1302 differs) |
@@ -121,13 +121,29 @@ in any order; follow the offsets ([rs]). Offset 0 means absent.
 
 [rs] tolerates up to 16 trailing bytes after a compressed stream.
 
+Layout: in every v1 to v6 sample the present sections follow the header back
+to back in the order id0, id1, nam, til, id2 (seg never present), with no gap
+and no bytes after the last section (V:all 47 v1 to v6 samples).
+
+### Compressed bytes
+
+IDA's compressed output cannot be reproduced with common libraries, so
+byte-exact comparisons use the decompressed bytes.
+
+| Fact | Src |
+|---|---|
+| zlib sections start `78 9C` (default compression level class) | V:all zlib samples |
+| zlib-ng (.NET `ZLibEncoder`) levels 1 to 9 never give IDA's bytes; kernel32-v6.3 id0: IDA 2,934,339 bytes, level 6 2,918,039 | V:kernel32-v6.3 |
+| zstd stream of np_z: one frame, frame header descriptor 0x00 (window descriptor, no content size, no checksum, no dictionary), 31 blocks, no bytes after the frame | V:np_z |
+| zstd CLI 1.5.7 `-3 --no-content-size --no-check --single-thread` gives 877,740 bytes for np_z's stream (IDA 877,865), first difference at byte 7; .NET `ZstandardEncoder` levels 1 to 19 differ right after the magic | V:np_z |
+
 ### Header v910 (`FileHeaderV910`)
 
 | Off | Size | Field | Src |
 |---|---|---|---|
 | 0x06 | u64 | header size, 0x6D | V:np_u, ctdata, m507dll |
 | 0x0E | u64 | data stream offset (0xED, 0xF5 with one snapshot record) | V:np_u, m507dll |
-| 0x16 | u32 | unknown; 0, 2, or 6 on snapshots | V:m507dll |
+| 0x16 | u32 | unknown; 0 in 6 of 7 v910 samples, 6 in m507dll (a snapshot) | V:all v910 |
 | 0x20 | u8 | compression of the whole stream: 0 none, 3 zstd | [py] [rs], V:np_u, np_z |
 | 0x21 | 6 x u64 | uncompressed sizes in stream order: id0, id1, nam, seg, til, id2 | [py], V:all v910 |
 | 0x51 | u64 | snapshot record list offset (0xED) or 0 | V:m507dll |
@@ -142,7 +158,8 @@ in any order; follow the offsets ([rs]). Offset 0 means absent.
 Data stream: the sections back to back in slot order, no per-section header,
 then a u32 CRC32 of all preceding uncompressed stream bytes ([py], V:np_z
 computed 0x30adead2 = stored, V:np_u uncompressed stream computed 0x62598F04
-= stored). With zstd the stream is one or more
+= stored). An uncompressed file ends right after the CRC (V:all uncompressed
+v910 samples). With zstd the stream is one or more
 zstd frames; [py] says a new frame starts every 32 MiB of input. A compressed
 file has no random access: reaching TIL or ID2 means decompressing everything
 before it ([rs]).
@@ -168,8 +185,9 @@ before it ([rs]).
 | root page | u32 at 0x06 | u16 at 0x04 | [py], V:np_u |
 | record count | u32 at 0x0A | u32 at 0x06 | [py], V:np_u (78,717 walked) |
 | page count | u32 at 0x0E | u16 at 0x0A | [py], V:ctdata (7 tree pages, value 7) |
-| unknown | u8 at 0x12 | u8 at 0x0C | |
+| unknown | u8 at 0x12, 0 in all samples | u8 at 0x0C | V:all |
 | magic | at 0x13 | at 0x0D | [py], V:np_u, kernel32-v5.0 |
+| rest of page 0 | 2.0: `B-tree v2\0` ends at 0x1C, byte 0x1D is 0x01, all later bytes 0; 1.6: all bytes after the magic's NUL are 0 | | V:all 49 2.0 and 5 1.6 samples |
 
 Page `n` starts at `n * page_size` within the section ([py]). The page count
 excludes page 0, and the section can hold more pages than the count (np_u:
@@ -187,10 +205,32 @@ B-tree 1.6 is used from IDA 5.0 to 6.4 (header v1 to v5), 2.0 from IDA 6.5
 | 6 / 4 | `count` entries | | |
 | after entries | tail entry: u32 (u16 in 1.5) unknown, u16 free-space offset | | [py] |
 
+Tail entry: the u16 free-space offset equals the lowest record offset of the
+page on every page of every sample, so it can be computed (V:all). The u32 is
+0 on most pages; other pages hold small values (4, 8, 9, 16, 17), values like
+0x20008 or 0x10011, and one ASCII-looking value (V:np_u 300 of 367 pages 0,
+FlawedGrace, ctdata); meaning unknown.
+
+Records are contiguous and the last one ends exactly at the page end on every
+page (V:all). Fresh pages store them in descending entry order (entry 0 is
+nearest the page end); pages edited later mix the order (V:FlawedGrace 522 of
+523 descending, np_u 35 descending, 332 mixed). The bytes between the tail
+entry and the lowest record are not cleared: they hold stale data on many
+pages (V:FlawedGrace and kernel32-v6.3 every page, np_u 147 of 367).
+
 | Entry | 2.0 | 1.6 | 1.5 | Src |
 |---|---|---|---|---|
 | index page | u32 child page, u16 record offset | same as 2.0 | u16 child, u16 offset | [py], V:np_u, kernel32-v5.0 |
-| leaf page | u16 indent, u16 unknown, u16 record offset | u8 indent, u8 unknown, u16 unknown, u16 offset | u8 indent, u8 unknown, u16 offset | [py], V:np_u, kernel32-v5.0 |
+| leaf page | u16 indent, u16 run, u16 record offset | u8 indent, u8 run, u16 0, u16 offset | u8 indent, u8 unknown, u16 offset | [py], V:np_u, kernel32-v5.0 |
+
+Leaf run field: number of directly following entries in the same page with
+the same indent, not counting the page's last entry. Pages written in one pass
+follow this rule on every entry (V:FlawedGrace 171,562 entries; kernel32-v6.3.idb
+and v6.4.i64 all but one entry each). Counting the last entry too gives mismatches only
+where the run reaches the page end. Edited databases hold stale values: np_u
+1,011 of 78,356 entries differ, default.exe 171,245 of 5,981,173. The 1.6 u16
+after the run byte is 0 on every entry (V:all 1.6 samples). Whether IDA needs
+the run field correct is unknown.
 
 Record at `page_start + record offset`:
 
@@ -210,6 +250,19 @@ the next one. In-order walk (preceding subtree, then each entry followed by
 its child subtree) yields every record in ascending unsigned byte order, and
 the number equals the header record count (V:np_u 78,717, Devil4 3,307,881,
 default.exe 6,005,172, ctdata 1,051).
+
+### Free pages
+
+Page `first free page` of the header is a free-page directory: u32 count, u32
+0, then `count` u32 page numbers in no particular order. Every page it lists
+holds u32 0, u32 directory page number, then zero bytes. Directory entries past
+`count` may hold stale page numbers (np_u page 175: count 4, pages 90, 97, 30,
+353, then a stale 10). The directory page and the listed pages are exactly the
+pages not reachable from the root, and `page count` + 1 + those pages = the
+pages in the section (V:all 54 samples; 30 have a directory, kernel32-v5.0
+lists 387 pages). With `first free page` 0 there are no free pages (V:rop-chain,
+FlawedGrace and 22 others). The u32 after the count is 0 in all samples; a link
+to a further directory page is possible but unseen (a page holds 2046 entries).
 
 Limits: key at most 512 bytes, value at most 1024 bytes (MAXSPECSIZE) ([sdk
 netnode.hpp] [idbutil]).
@@ -403,6 +456,74 @@ uses it as is.
 
 Other netnodes seen in [rs]: `$ fileregions`, `$ segregs`, `$ patches`,
 `$ dirtree/*` (9.x folder trees).
+
+### Address nodes
+
+Indexes on an address node (node id = address + netdelta), named in [sdk
+nalt.hpp] (`NALT_*` altvals, `NSUP_*` supvals). "Seen" marks indexes present
+in the 54 samples (V:all, netnode sweep).
+
+| Tag, index | SDK name | Content | Seen |
+|---|---|---|---|
+| A 1 | NALT_SWITCH | switch idiom address | yes |
+| A 2 | (NALT_OBASE1, commented out in the SDK) | | yes |
+| A 3 | NALT_STRUCT | struct id | yes |
+| A 8 | NALT_AFLAGS | additional flags | yes |
+| A 9 | NALT_LINNUM | source line number | yes |
+| A 10 | NALT_ABSBASE | absolute segment location | |
+| A 11, 12 | NALT_ENUM0, NALT_ENUM1 | enum id of operand 1, 2 | yes |
+| A 15 | NALT_PURGE | bytes purged by an indirect call | yes |
+| A 16 | NALT_STRTYPE | string type | yes |
+| A 17 | NALT_ALIGN | alignment of an align item | yes |
+| A 20 | NALT_COLOR | background color | yes |
+| A -1, -2 | NALT_WIDE, NALT_ENUM | 16-bit byte value; reserved | |
+| S 0, 1 | NSUP_CMT, NSUP_REPCMT | comment, repeatable comment | yes |
+| S 2, 3, 7, 18 to 20, 31, 32 | NSUP_FOP1 to NSUP_FOP8 | forced operands | |
+| S 4 | NSUP_JINFO | jump table info | yes |
+| S 5 | NSUP_ARRAY | array parameters | yes |
+| S 8 | NSUP_SWITCH | switch information | yes |
+| S 9 to 11, 21 to 23, 33, 34 | NSUP_REF0 to NSUP_REF7 | complex reference of operand n | 9 to 11 |
+| S 12 to 14, 24 to 26, 35, 36 | NSUP_OREF0 to NSUP_OREF7 | outer complex reference | |
+| S 15, 16 | NSUP_STROFF0, NSUP_STROFF1 | struct offset path | yes |
+| S 17 | NSUP_SEGTRANS | segment translations | |
+| S 27 | NSUP_XREFPOS | saved xref window position | yes |
+| S 28 | NSUP_CUSTDT | custom data type id | yes |
+| S 29 | NSUP_GROUPS | selector list of a group segment | |
+| S 30 | NSUP_ARGEAS | call argument instructions | yes |
+| S 37 | NSUP_EX_FLAGS | extended flags | yes |
+| S 1000+n, 2000+n | (lines.hpp E_PREV, E_NEXT) | anterior / posterior lines | yes |
+| S 0x1000+ | NSUP_POINTS | stack pointer change points | yes |
+| S 0x2000+ | NSUP_MANUAL | manual instruction | |
+| S 0x3000+ | NSUP_TYPEINFO | type string, field names | yes |
+| S 0x4000+ | NSUP_REGVAR | register variables | yes |
+| S 0x5000+ | NSUP_LLABEL | local labels | yes |
+| S 0x6000+ | NSUP_REGARG | register argument descriptions | yes |
+| S 0x7000+ | NSUP_FTAILS | function tails or tail referers | yes |
+| S 0x8000+ | NSUP_GROUP | graph group information | |
+| S 0x9000+ | NSUP_OPTYPES | operand types (0x100000 indexes) | yes |
+| S 0x109000+ | NSUP_ORIGFMD | function metadata before Lumina | yes |
+| S 0x10A000+ | NSUP_FRAME | function frame type (0x10000 indexes) | yes |
+| X, x, D, d | NALT_CREF_TO, NALT_CREF_FROM, NALT_DREF_TO, NALT_DREF_FROM | xrefs, see netnode keys | yes |
+| g, p, l | NSUP_GR_INFO, NALT_GR_LAYX, NSUP_GR_LAYT | graph group info and layouts | g, p |
+| N | | name | yes |
+
+### Netnode kinds
+
+The 54 samples hold 166 named netnode kinds (`$ ` names) besides Root Node,
+address nodes and unnamed internal nodes (V:all, netnode sweep). Kinds in
+every sample: `$ funcs`, `$ segs`, `$ entry points`, `$ imports`,
+`$ fileregions`, `$ fixups`, `$ patches`, `$ funcords`, `$ libfuncs`,
+`$ loader name`, `$ nmSerEA`, `$ nmSerN`, `$ nullsubs`, `$ signature names`,
+`$ sourcefiles`, `$ Auto`, `$ Auto ready`, `$ auto type callees`,
+`$ ignore micro`. Common but not universal: `$ structs`, `$ enums`,
+`$ Structures`, `$ Enums` and `$ F<ea>` frames (IDA 8 and older), `$ dirtree/*`,
+`$ segstrings`, `$ PE header`, `$ idpflags`, `$ tryblks`,
+`$ eh info`, `$ hidden_ranges`, `$ srareas`, `$ upgrade 700`, `$ hexrays`,
+debugger nodes, and UI state (`$ IDA View-*`, `$ Hex View-*`,
+`$ Pseudocode-*`, `$ chooser\*`, `$ desktops`, `$ curlocs`). Unnamed internal
+nodes use tags A D E F H K M N R S V X a c d f g i l m n s u v. Non-node keys:
+`$ MAX LINK`, `$ MAX NODE` (all samples), `$ NET DESC` (43 samples), and the
+`N` name keys.
 
 ### Types
 
@@ -745,7 +866,9 @@ files next to the input; the pattern opens each of them.
 
 ## Unknown
 
-- Header u32 at 0x16 (v5, v6, v910) and the 16-byte opaque value.
+- Header u32 at 0x16 (v5, v6, v910) and the 16-byte opaque value; whether IDA checks them.
+- ID0 page tail u32; exact leaf run rule on edited pages and whether IDA needs it.
+- The u32 after the free-page directory count.
 - First u32 of a snapshot record.
 - v1 checksum algorithm; v3 layout has no sample.
 - Purpose of the two ID2 range lists, and ID0 tags beyond those listed.
