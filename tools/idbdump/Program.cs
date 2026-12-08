@@ -1,0 +1,344 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using IdbParser;
+using IdbParser.Id0;
+using IdbParser.Netnodes;
+
+return DumpTool.Run(args);
+
+internal enum DumpCommand : byte
+{
+    Summary,
+    Walk,
+    WalkBack,
+    Records,
+    Node,
+    Names,
+    Nodes,
+}
+
+internal sealed record DumpOptions(string Path, DumpCommand Command, string? Argument, long Limit, string? TempDirectory);
+
+internal static class DumpTool
+{
+    private const string Usage = """
+        usage: idbdump <file> [command] [--limit N] [--temp DIR]
+          (none)            header, sections, B-tree header and page stats
+          --walk            walk every record forward: count, key order, time
+          --walk-back       same, backward
+          --records [PFX]   print records, optionally only keys starting with PFX (\xNN escapes)
+          --node NAME|0xID  print every record of a netnode
+          --names           print name -> node id records
+          --nodes           count netnodes
+        """;
+
+    public static int Run(string[] args)
+    {
+        var options = ParseArgs(args);
+        if (options is null)
+        {
+            Console.Error.WriteLine(Usage);
+            return 2;
+        }
+
+        using var output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false), 1 << 16) { AutoFlush = false };
+        try
+        {
+            using var idb = IdbFile.Open(options.Path, new IdbOpenOptions { TempDirectory = options.TempDirectory });
+            switch (options.Command)
+            {
+                case DumpCommand.Summary:
+                    PrintSummary(idb, output);
+                    break;
+                case DumpCommand.Walk:
+                    Walk(idb, output, backward: false);
+                    break;
+                case DumpCommand.WalkBack:
+                    Walk(idb, output, backward: true);
+                    break;
+                case DumpCommand.Records:
+                    PrintRecords(idb, output, options);
+                    break;
+                case DumpCommand.Node:
+                    PrintNode(idb, output, options);
+                    break;
+                case DumpCommand.Names:
+                    PrintNames(idb, output, options.Limit);
+                    break;
+                case DumpCommand.Nodes:
+                    CountNodes(idb, output);
+                    break;
+            }
+            return 0;
+        }
+        catch (Exception e) when (e is InvalidDataException or NotSupportedException or IOException)
+        {
+            output.Flush();
+            Console.Error.WriteLine($"{options.Path}: {e.Message}");
+            return 1;
+        }
+    }
+
+    private static DumpOptions? ParseArgs(string[] args)
+    {
+        if (args.Length == 0)
+            return null;
+        string path = args[0];
+        var command = DumpCommand.Summary;
+        string? argument = null;
+        long limit = long.MaxValue;
+        string? temp = null;
+        for (int i = 1; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--walk":
+                    command = DumpCommand.Walk;
+                    break;
+                case "--walk-back":
+                    command = DumpCommand.WalkBack;
+                    break;
+                case "--records":
+                    command = DumpCommand.Records;
+                    if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                        argument = args[++i];
+                    break;
+                case "--node" when i + 1 < args.Length:
+                    command = DumpCommand.Node;
+                    argument = args[++i];
+                    break;
+                case "--names":
+                    command = DumpCommand.Names;
+                    break;
+                case "--nodes":
+                    command = DumpCommand.Nodes;
+                    break;
+                case "--limit" when i + 1 < args.Length:
+                    limit = long.Parse(args[++i], CultureInfo.InvariantCulture);
+                    break;
+                case "--temp" when i + 1 < args.Length:
+                    temp = args[++i];
+                    break;
+                default:
+                    return null;
+            }
+        }
+        return new DumpOptions(path, command, argument, limit, temp);
+    }
+
+    private static void PrintSummary(IdbFile idb, TextWriter output)
+    {
+        var h = idb.Header;
+        output.WriteLine($"file        {idb.Path}");
+        output.WriteLine($"size        {idb.FileLength}");
+        output.WriteLine($"magic       {h.Magic} (word {h.WordSize})");
+        output.WriteLine($"version     {(ushort)h.Version}");
+        if (h.Version == HeaderVersion.V910)
+            output.WriteLine($"stream      offset 0x{h.StreamOffset:X}, {h.StreamCompression}");
+        output.WriteLine($"snapshots   {h.SnapshotCount}");
+        if (h.Description.Length > 0)
+            output.WriteLine($"description {h.Description}");
+        output.WriteLine();
+        output.WriteLine("section  offset        stored        compression  length        checksum");
+        foreach (var s in h.Sections)
+        {
+            if (!s.IsPresent)
+                continue;
+            string length = s.Length >= 0 ? s.Length.ToString(CultureInfo.InvariantCulture) : "?";
+            output.WriteLine($"{s.Kind,-8} 0x{s.DataOffset,-11:X} {s.StoredLength,-13} {s.Compression,-12} {length,-13} 0x{s.Checksum:X8}");
+        }
+
+        if (!h.GetSection(SectionKind.Id0).IsPresent)
+            return;
+        var sw = Stopwatch.StartNew();
+        var tree = idb.Id0;
+        long loadMs = sw.ElapsedMilliseconds;
+        output.WriteLine();
+        output.WriteLine($"id0 b-tree  {tree.Version}, page size {tree.PageSize}, root {tree.RootPage}, {tree.RecordCount} records, {tree.PageCount} pages ({tree.SectionPageCount} in section), first free {tree.FirstFreePage}");
+        if (loadMs > 0)
+            output.WriteLine($"id0 load    {loadMs} ms");
+        sw.Restart();
+        var stats = tree.ComputeStats();
+        output.WriteLine($"page walk   depth {stats.Depth}, {stats.IndexPages} index pages, {stats.LeafPages} leaf pages, {stats.IndexRecords} index records, {stats.LeafRecords} leaf records, {stats.Records} total ({sw.ElapsedMilliseconds} ms)");
+        if (stats.Records != tree.RecordCount)
+            output.WriteLine($"WARNING     page walk count {stats.Records} != header count {tree.RecordCount}");
+
+        var nodes = idb.Netnodes;
+        if (nodes.TryGetNode("Root Node", out var root))
+        {
+            output.WriteLine($"root node   0x{root.Id:X}");
+            if (root.TryGetValue(out var input))
+                output.WriteLine($"  input     {Encoding.UTF8.GetString(TrimNul(input))}");
+            string? version = root.GetSupString(1303);
+            if (version is not null)
+                output.WriteLine($"  ida       {version}");
+            string? format = root.GetSupString(1);
+            if (format is not null)
+                output.WriteLine($"  format    {format}");
+        }
+    }
+
+    private static void Walk(IdbFile idb, TextWriter output, bool backward)
+    {
+        var sw = Stopwatch.StartNew();
+        var tree = idb.Id0;
+        var cursor = tree.CreateCursor();
+        Span<byte> previous = stackalloc byte[BTree.MaxKeyLength];
+        int previousLength = -1;
+        long count = 0, disorder = 0, keyBytes = 0, valueBytes = 0;
+        bool valid = backward ? cursor.MoveLast() : cursor.MoveFirst();
+        while (valid)
+        {
+            var key = cursor.Key;
+            if (previousLength >= 0)
+            {
+                int cmp = key.SequenceCompareTo(previous[..previousLength]);
+                if (backward ? cmp >= 0 : cmp <= 0)
+                    disorder++;
+            }
+            key.CopyTo(previous);
+            previousLength = key.Length;
+            keyBytes += key.Length;
+            valueBytes += cursor.Value.Length;
+            count++;
+            valid = backward ? cursor.MovePrev() : cursor.MoveNext();
+        }
+        output.WriteLine($"{(backward ? "backward" : "forward")} walk: {count} records (header {tree.RecordCount}), {disorder} out of order, key bytes {keyBytes}, value bytes {valueBytes}, {sw.ElapsedMilliseconds} ms");
+    }
+
+    private static void PrintRecords(IdbFile idb, TextWriter output, DumpOptions options)
+    {
+        int word = idb.Header.WordSize;
+        var prefix = ParseEscaped(options.Argument ?? "");
+        long n = 0;
+        foreach (var record in idb.Id0.EnumeratePrefix(prefix))
+        {
+            if (n++ >= options.Limit)
+                break;
+            WriteKey(output, record.Key, word);
+            output.Write(" = ");
+            WriteValue(output, record.Value);
+            output.WriteLine();
+        }
+    }
+
+    private static void PrintNode(IdbFile idb, TextWriter output, DumpOptions options)
+    {
+        var nodes = idb.Netnodes;
+        string arg = options.Argument!;
+        Netnode node;
+        if (arg.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+            node = nodes.GetNode(ulong.Parse(arg.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture));
+        else if (!nodes.TryGetNode(arg, out node))
+        {
+            output.WriteLine($"no node named '{arg}'");
+            return;
+        }
+
+        output.WriteLine($"node 0x{node.Id:X} {node.GetName()}");
+        long n = 0;
+        foreach (var record in node.EnumerateAll())
+        {
+            if (n++ >= options.Limit)
+                break;
+            output.Write("  ");
+            output.Write(FormatTag(record.Tag));
+            output.Write(' ');
+            if (record.HasIndex)
+                output.Write($"0x{record.Index:X}");
+            else
+                WriteText(output, record.SubKey);
+            output.Write(" = ");
+            WriteValue(output, record.Value);
+            output.WriteLine();
+        }
+    }
+
+    private static void PrintNames(IdbFile idb, TextWriter output, long limit)
+    {
+        long n = 0;
+        foreach (var name in idb.Netnodes.EnumerateNames())
+        {
+            if (n++ >= limit)
+                break;
+            WriteText(output, name.Name);
+            output.WriteLine($" -> 0x{name.Id:X}");
+        }
+    }
+
+    private static void CountNodes(IdbFile idb, TextWriter output)
+    {
+        var sw = Stopwatch.StartNew();
+        long count = 0, internalCount = 0;
+        var nodes = idb.Netnodes;
+        foreach (ulong id in nodes.EnumerateNodeIds())
+        {
+            count++;
+            if ((id & nodes.InternalNodeBase) == nodes.InternalNodeBase)
+                internalCount++;
+        }
+        output.WriteLine($"{count} netnodes, {internalCount} internal ({sw.ElapsedMilliseconds} ms)");
+    }
+
+    private static void WriteKey(TextWriter output, ReadOnlySpan<byte> key, int word)
+    {
+        if (NetnodeKey.TryParse(key, word, out ulong node, out var tag, out var rest))
+        {
+            output.Write($".{node:X} {FormatTag(tag)}");
+            if (rest.Length == word)
+                output.Write($" 0x{NetnodeKey.ReadWord(rest, word):X}");
+            else if (rest.Length > 0)
+            {
+                output.Write(' ');
+                WriteText(output, rest);
+            }
+            return;
+        }
+        WriteText(output, key);
+    }
+
+    private static string FormatTag(NetnodeTag tag) =>
+        (byte)tag is >= 0x21 and < 0x7F ? ((char)tag).ToString() : $"\\x{(byte)tag:X2}";
+
+    private static void WriteValue(TextWriter output, ReadOnlySpan<byte> value)
+    {
+        const int MaxShown = 48;
+        var shown = value[..Math.Min(value.Length, MaxShown)];
+        output.Write(Convert.ToHexString(shown));
+        if (value.Length > MaxShown)
+            output.Write($"... ({value.Length} bytes)");
+        output.Write("  \"");
+        WriteText(output, shown);
+        output.Write('"');
+    }
+
+    private static void WriteText(TextWriter output, ReadOnlySpan<byte> bytes)
+    {
+        foreach (byte b in bytes)
+        {
+            if (b is >= 0x20 and < 0x7F and not (byte)'\\')
+                output.Write((char)b);
+            else
+                output.Write($"\\x{b:X2}");
+        }
+    }
+
+    private static ReadOnlySpan<byte> TrimNul(ReadOnlySpan<byte> s) => s.Length > 0 && s[^1] == 0 ? s[..^1] : s;
+
+    private static byte[] ParseEscaped(string text)
+    {
+        var bytes = new List<byte>(text.Length);
+        for (int i = 0; i < text.Length; i++)
+        {
+            if (text[i] == '\\' && i + 3 < text.Length + 0 && text[i + 1] == 'x')
+            {
+                bytes.Add(byte.Parse(text.AsSpan(i + 2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture));
+                i += 3;
+            }
+            else
+                bytes.Add((byte)text[i]);
+        }
+        return [.. bytes];
+    }
+}
