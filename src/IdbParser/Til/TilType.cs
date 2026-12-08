@@ -104,6 +104,17 @@ public abstract class TilType
     public abstract TypeKind Kind { get; }
     public bool IsConst { get; init; }
     public bool IsVolatile { get; init; }
+
+    /// <summary>First byte of the type: base type, flags, const and volatile bits.</summary>
+    public byte TypeByte { get; internal set; }
+
+    /// <summary>The TAH or SDACL block that belongs to this type, as decoded; default when absent.</summary>
+    public TypeAttributes Tah { get; internal set; }
+
+    /// <summary>Byte range of this type in the decoded type string.</summary>
+    public int SourceOffset { get; internal set; }
+
+    public int SourceLength { get; internal set; }
 }
 
 /// <summary>Void, unknown, integer, bool and float. <see cref="Size"/> is 0 when it follows the TIL defaults.</summary>
@@ -158,6 +169,7 @@ public sealed class PointerType(TilType target) : TilType
         OriginalArrayCount = OriginalArrayCount,
         IsConst = IsConst || isConst,
         IsVolatile = IsVolatile || isVolatile,
+        Tah = Tah,
     };
 }
 
@@ -170,7 +182,19 @@ public sealed class ArrayType(TilType element, uint count) : TilType
     public int Alignment { get; init; }
 }
 
-public readonly record struct ArgLocation(byte Kind, uint Value1, uint Value2);
+/// <summary>
+/// Argument location. <see cref="Code"/> is the dt after 0xFF in the long form (kind in the low 4
+/// bits), or -1 for the one- and two-byte short forms.
+/// </summary>
+public readonly record struct ArgLocation(byte Kind, uint Value1, uint Value2)
+{
+    public int Code { get; init; } = -1;
+
+    /// <summary>Scattered location (kind 2): the parts, each three dt values.</summary>
+    public ArgLocationPart[]? Parts { get; init; }
+}
+
+public readonly record struct ArgLocationPart(int Info, int Offset, int Size);
 
 public sealed class FunctionArg(string? name, TilType type)
 {
@@ -201,6 +225,9 @@ public sealed class FunctionType(CallingConvention callingConvention, TilType re
     /// <summary>Raw cm byte (pointer size, model, calling convention).</summary>
     public byte Cm { get; init; }
 
+    /// <summary>All function attribute bits from the spoiled-register prefix; <see cref="Attributes"/> is the low 16.</summary>
+    public uint RawAttributes { get; init; }
+
     public bool HasEllipsis => CallingConvention is CallingConvention.Ellipsis or CallingConvention.UserVars;
 }
 
@@ -212,6 +239,12 @@ public sealed class FunctionType(CallingConvention callingConvention, TilType re
 public readonly record struct ValueRepr(ulong Bits, uint Info, ulong Target, ulong Delta)
 {
     public int GetKind() => (int)(Bits & 0xF);
+
+    /// <summary>Offset kind: the refinfo base, absent when the flags have 0x10 or 0x1000.</summary>
+    public ulong? Base { get; init; }
+
+    /// <summary>The three de values of the table form (bit 0x1000); null without it.</summary>
+    public (uint, uint, uint)? Table { get; init; }
 }
 
 public sealed class UdtMember(string? name, TilType type) : TypeMember(name)
@@ -220,6 +253,9 @@ public sealed class UdtMember(string? name, TilType type) : TypeMember(name)
     public ValueRepr? Repr { get; init; }
     public int Alignment { get; init; }
     public uint Attributes { get; init; }
+
+    /// <summary>The member's SDACL block as decoded, extras included; default when absent.</summary>
+    public TypeAttributes MemberAttributes { get; init; }
 
     /// <summary>Bit offset for fixed-layout structs, else -1 (computed by the layout).</summary>
     public long FixedOffset { get; init; } = -1;
@@ -288,6 +324,9 @@ public sealed class EnumType(EnumMember[] members) : TilType
     public int StorageSize { get; init; }
     public EnumFormat Format { get; init; }
     public uint Attributes { get; init; }
+
+    /// <summary>Raw bte byte: size code, bitmask flag, format.</summary>
+    public byte Bte { get; init; }
 }
 
 /// <summary>Named or ordinal reference: a typedef, or a struct/union/enum declared elsewhere.</summary>
@@ -299,6 +338,9 @@ public sealed class ReferenceType(ReferenceKind referenceKind, string? name, uin
     /// <summary>Name, or null for a reference by ordinal.</summary>
     public string? Name { get; } = name;
     public uint Ordinal { get; } = ordinal;
+
+    /// <summary>Struct, union or enum reference whose payload is '=' + p_string name.</summary>
+    public bool IsTypeStringPayload { get; init; }
 }
 
 public sealed class BitfieldType(int width, bool isUnsigned, int storageSize) : TilType

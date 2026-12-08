@@ -2,6 +2,9 @@ using System.Text;
 
 namespace IdbParser.Til;
 
+/// <summary>Bytes of the type string, field names and field comments that a decode consumed.</summary>
+public readonly record struct DecodedLengths(int TypeString, int FieldNames, int FieldComments);
+
 /// <summary>Decodes a type string with its field names and comments (spec TIL "Type string").</summary>
 internal ref struct TypeDecoder
 {
@@ -18,10 +21,16 @@ internal ref struct TypeDecoder
         comments = new TypeStringReader(fieldComments);
     }
 
-    public static TilType Decode(TilHeader header, ReadOnlySpan<byte> type, ReadOnlySpan<byte> fieldNames, ReadOnlySpan<byte> fieldComments)
+    public static TilType Decode(TilHeader header, ReadOnlySpan<byte> type, ReadOnlySpan<byte> fieldNames, ReadOnlySpan<byte> fieldComments) =>
+        Decode(header, type, fieldNames, fieldComments, out _);
+
+    public static TilType Decode(TilHeader header, ReadOnlySpan<byte> type, ReadOnlySpan<byte> fieldNames, ReadOnlySpan<byte> fieldComments,
+        out DecodedLengths consumed)
     {
         var decoder = new TypeDecoder(header, type, fieldNames, fieldComments);
-        return decoder.ReadType();
+        var result = decoder.ReadType();
+        consumed = new DecodedLengths(decoder.reader.Position, decoder.names.Position, decoder.comments.Position);
+        return result;
     }
 
     private string? NextName()
@@ -43,7 +52,17 @@ internal ref struct TypeDecoder
 
     private TilType ReadType()
     {
+        int start = reader.Position;
         byte b = reader.ReadByte();
+        var type = ReadTypeBody(b);
+        type.TypeByte = b;
+        type.SourceOffset = start;
+        type.SourceLength = reader.Position - start;
+        return type;
+    }
+
+    private TilType ReadTypeBody(byte b)
+    {
         int baseType = b & 0x0F;
         int flags = b >> 4 & 3;
         bool isConst = (b & 0x40) != 0;
@@ -53,7 +72,7 @@ internal ref struct TypeDecoder
             case <= 9:
                 var basic = ReadBasic(baseType, flags, isConst, isVolatile);
                 if (baseType != 0)
-                    reader.ReadTah();
+                    basic.Tah = reader.ReadTah();
                 return basic;
             case 0xA:
                 return ReadPointer(flags, isConst, isVolatile);
@@ -141,6 +160,7 @@ internal ref struct TypeDecoder
             OriginalArrayCount = tah.GetExtra("__org_arrdim") is { } dim ? DecodeAttributeNumber(dim) : null,
             IsConst = isConst,
             IsVolatile = isVolatile,
+            Tah = tah,
         };
     }
 
@@ -159,6 +179,7 @@ internal ref struct TypeDecoder
             Alignment = attrs.GetAlignment(),
             IsConst = isConst,
             IsVolatile = isVolatile,
+            Tah = attrs,
         };
     }
 
@@ -191,7 +212,7 @@ internal ref struct TypeDecoder
             }
             cm = reader.ReadByte();
         }
-        reader.ReadTah();
+        var tah = reader.ReadTah();
         var cc = (CallingConvention)(cm >> 4);
         bool special = cc is CallingConvention.UserVars or CallingConvention.UserPurge or CallingConvention.UserCall;
         var returnType = ReadType();
@@ -227,8 +248,10 @@ internal ref struct TypeDecoder
             Spoiled = [.. spoiled],
             ReturnLocation = returnLocation,
             Cm = cm,
+            RawAttributes = fti,
             IsConst = isConst,
             IsVolatile = isVolatile,
+            Tah = tah,
         };
     }
 
@@ -261,6 +284,12 @@ internal ref struct TypeDecoder
             return c == 0 ? new ArgLocation(0, 0, 0) : new ArgLocation(4, (uint)reg, (uint)(c - 1));
         }
         int kind = reader.ReadDt();
+        var location = ReadLongArgLocation(kind);
+        return location with { Code = kind };
+    }
+
+    private ArgLocation ReadLongArgLocation(int kind)
+    {
         switch (kind & 0xF)
         {
             case 0:
@@ -269,14 +298,11 @@ internal ref struct TypeDecoder
             case 6:
                 return new ArgLocation((byte)(kind & 0xF), reader.ReadDe(), 0);
             case 2:
-                int parts = kind >> 5 & 7;
-                for (int i = 0; i < parts; i++)
-                {
-                    reader.ReadDt();
-                    reader.ReadDt();
-                    reader.ReadDt();
-                }
-                return new ArgLocation(2, (uint)parts, 0);
+                int count = kind >> 5 & 7;
+                var parts = new ArgLocationPart[count];
+                for (int i = 0; i < count; i++)
+                    parts[i] = new ArgLocationPart(reader.ReadDt(), reader.ReadDt(), reader.ReadDt());
+                return new ArgLocation(2, (uint)count, 0) { Parts = parts };
             case 3:
             case 4:
                 return new ArgLocation((byte)(kind & 0xF), (uint)reader.ReadDt(), 0);
@@ -290,8 +316,8 @@ internal ref struct TypeDecoder
 
     private TilType ReadUdt(bool isUnion, bool isConst, bool isVolatile)
     {
-        uint n = reader.ReadDtDe();
-        if (n == 0)
+        uint n = reader.ReadDtDe(out bool isReference);
+        if (isReference)
             return ReadReference(isUnion ? ReferenceKind.Union : ReferenceKind.Struct, isConst, isVolatile);
         int pack = (int)(n & 7);
         int count = (int)(n >> 3);
@@ -312,6 +338,7 @@ internal ref struct TypeDecoder
                 Comment = comment,
                 Alignment = memberAttrs.GetAlignment(),
                 Attributes = memberAttrs.Bits & ~TypeAttributes.AlignMask,
+                MemberAttributes = memberAttrs,
                 FixedOffset = offset,
                 Repr = repr,
             };
@@ -325,6 +352,7 @@ internal ref struct TypeDecoder
             FixedSize = fixedSize,
             IsConst = isConst,
             IsVolatile = isVolatile,
+            Tah = attrs,
         };
     }
 
@@ -336,40 +364,36 @@ internal ref struct TypeDecoder
             case 9:
                 // Offset: refinfo flags; a base follows unless RVAOFF or SELFREF; then target, delta.
                 uint flags = reader.ReadDe();
-                if ((flags & 0x1010) == 0)
-                    reader.ReadExtAttr();
+                ulong? offsetBase = (flags & 0x1010) == 0 ? reader.ReadExtAttr() : null;
                 ulong target = reader.ReadExtAttr();
                 ulong delta = reader.ReadExtAttr();
-                return new ValueRepr(bits, flags, target, delta);
+                return new ValueRepr(bits, flags, target, delta) { Base = offsetBase };
             case 0xA:
             case 0xC:
                 uint info = reader.ReadDe();
-                SkipTableForm(bits);
-                return new ValueRepr(bits, info, 0, 0);
+                return new ValueRepr(bits, info, 0, 0) { Table = ReadTableForm(bits) };
             case 8:
             case 0xB:
                 throw new InvalidDataException($"member representation 0x{bits:X} is not supported");
             default:
-                SkipTableForm(bits);
-                return new ValueRepr(bits, 0, 0, 0);
+                return new ValueRepr(bits, 0, 0, 0) { Table = ReadTableForm(bits) };
         }
     }
 
-    private void SkipTableForm(ulong bits)
+    private (uint, uint, uint)? ReadTableForm(ulong bits)
     {
         if ((bits & 0x1000) == 0)
-            return;
-        reader.ReadDe();
-        reader.ReadDe();
-        reader.ReadDe();
+            return null;
+        return (reader.ReadDe(), reader.ReadDe(), reader.ReadDe());
     }
 
     private TilType ReadEnum(bool isConst, bool isVolatile)
     {
-        uint count = reader.ReadDtDe();
-        if (count == 0)
+        uint count = reader.ReadDtDe(out bool isReference);
+        if (isReference)
             return ReadReference(ReferenceKind.Enum, isConst, isVolatile);
-        uint attrs = reader.ReadTah().Bits;
+        var tah = reader.ReadTah();
+        uint attrs = tah.Bits;
         byte bte = reader.ReadByte();
         int sizeCode = bte & 7;
         int storage = sizeCode == 0 ? 0 : 1 << (sizeCode - 1);
@@ -408,8 +432,10 @@ internal ref struct TypeDecoder
             StorageSize = storage,
             Format = (EnumFormat)(bte >> 5 & 3),
             Attributes = attrs,
+            Bte = bte,
             IsConst = isConst,
             IsVolatile = isVolatile,
+            Tah = tah,
         };
     }
 
@@ -449,8 +475,8 @@ internal ref struct TypeDecoder
 
     private ReferenceType ReadTypedef(bool isConst, bool isVolatile)
     {
-        var reference = ParseReferenceName(reader.ReadPString(), ReferenceKind.Typedef, isConst, isVolatile);
-        reader.ReadTah();
+        var reference = ParseReferenceName(reader.ReadPString(), ReferenceKind.Typedef, isConst, isVolatile, false);
+        reference.Tah = reader.ReadTah();
         return reference;
     }
 
@@ -458,30 +484,34 @@ internal ref struct TypeDecoder
     {
         var payload = reader.ReadPString();
         // The payload may be a whole typedef type string: '=' (0x3D) + p_string name.
-        if (payload.Length > 0 && payload[0] == 0x3D)
+        bool typeStringPayload = payload.Length > 0 && payload[0] == 0x3D;
+        if (typeStringPayload)
         {
             var inner = new TypeStringReader(payload[1..]);
             payload = inner.ReadPString();
+            if (inner.Remaining != 0)
+                throw new InvalidDataException($"{inner.Remaining} bytes after the name in a '=' reference payload");
         }
-        var reference = ParseReferenceName(payload, kind, isConst, isVolatile);
-        reader.ReadSdacl();
+        var reference = ParseReferenceName(payload, kind, isConst, isVolatile, typeStringPayload);
+        reference.Tah = reader.ReadSdacl();
         return reference;
     }
 
-    private static ReferenceType ParseReferenceName(ReadOnlySpan<byte> name, ReferenceKind kind, bool isConst, bool isVolatile)
+    private static ReferenceType ParseReferenceName(ReadOnlySpan<byte> name, ReferenceKind kind, bool isConst, bool isVolatile, bool typeStringPayload)
     {
         if (name.Length > 1 && name[0] == (byte)'#')
         {
             var ordinalReader = new TypeStringReader(name[1..]);
-            return new ReferenceType(kind, null, ordinalReader.ReadDe()) { IsConst = isConst, IsVolatile = isVolatile };
+            uint ordinal = ordinalReader.ReadDe();
+            return new ReferenceType(kind, null, ordinal) { IsConst = isConst, IsVolatile = isVolatile, IsTypeStringPayload = typeStringPayload };
         }
-        return new ReferenceType(kind, Encoding.UTF8.GetString(name), 0) { IsConst = isConst, IsVolatile = isVolatile };
+        return new ReferenceType(kind, Encoding.UTF8.GetString(name), 0) { IsConst = isConst, IsVolatile = isVolatile, IsTypeStringPayload = typeStringPayload };
     }
 
     private BitfieldType ReadBitfield(int flags, bool isConst, bool isVolatile)
     {
         int value = reader.ReadDt();
-        reader.ReadTah();
-        return new BitfieldType(value >> 1, (value & 1) != 0, 1 << flags) { IsConst = isConst, IsVolatile = isVolatile };
+        var tah = reader.ReadTah();
+        return new BitfieldType(value >> 1, (value & 1) != 0, 1 << flags) { IsConst = isConst, IsVolatile = isVolatile, Tah = tah };
     }
 }

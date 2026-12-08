@@ -17,13 +17,17 @@ public sealed unsafe class TilFile : IDisposable
     private int pointerSize;
     private CompilerId compiler;
     private Dictionary<ulong, int>? byOrdinal;
+    private readonly byte* data;
+    private readonly int totalLength;
 
     private TilFile(byte* data, long length, MappedFile? file)
     {
         this.file = file;
+        this.data = data;
         if (length > int.MaxValue)
             throw new InvalidDataException("TIL larger than 2 GiB");
-        var span = new ReadOnlySpan<byte>(data, (int)length);
+        totalLength = (int)length;
+        var span = new ReadOnlySpan<byte>(data, totalLength);
         Header = TilHeader.Read(span);
         PointerSize = Header.PointerSize;
         Compiler = Header.Compiler;
@@ -84,6 +88,9 @@ public sealed unsafe class TilFile : IDisposable
 
     /// <summary>Bytes used by the header and buckets.</summary>
     public int Length { get; }
+
+    /// <summary>Bytes after the buckets (TIL_STM streams); empty in every sample.</summary>
+    public ReadOnlySpan<byte> TrailingBytes => new(data + Length, totalLength - Length);
 
     /// <summary>Ordinal aliases: Source is another number for the type at Target.</summary>
     public ReadOnlySpan<(uint Source, uint Target)> Aliases => aliases;
@@ -184,6 +191,10 @@ public sealed unsafe class TilFile : IDisposable
     /// <summary>Decodes an entry of this TIL (symbol or type).</summary>
     public TilType Decode(TilEntry entry) => TypeDecoder.Decode(Header, entry.TypeString, entry.FieldNames, entry.FieldComments);
 
+    /// <summary>Decodes an entry and reports how many bytes of each part the decoder consumed.</summary>
+    public TilType Decode(TilEntry entry, out DecodedLengths consumed) =>
+        TypeDecoder.Decode(Header, entry.TypeString, entry.FieldNames, entry.FieldComments, out consumed);
+
     /// <summary>Finds a named type here, then in the bases.</summary>
     public bool TryFindType(ReadOnlySpan<byte> name, out TilFile owner, out int index)
     {
@@ -264,6 +275,6 @@ public sealed unsafe class TilFile : IDisposable
         }
         pos += packed;
         fixed (byte* p = output)
-            return new TilBucket(p, size, count, wide, isMacros, output);
+            return new TilBucket(p, size, count, wide, isMacros, output, data + pos - packed, packed);
     }
 }

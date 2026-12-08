@@ -57,6 +57,21 @@ public sealed class TilHeader
     /// <summary>Header size in bytes.</summary>
     public int Length { get; private init; }
 
+    /// <summary>Copy of the stored header bytes.</summary>
+    public byte[] RawBytes { get; private init; } = [];
+
+    /// <summary>Stored description bytes (the u8 length counts them), bytes after a NUL included.</summary>
+    public ReadOnlySpan<byte> DescriptionBytes => RawBytes.AsSpan(descriptionOffset + 1, RawBytes[descriptionOffset]);
+
+    /// <summary>Stored dependency list bytes, as <see cref="DescriptionBytes"/>.</summary>
+    public ReadOnlySpan<byte> DependencyBytes => RawBytes.AsSpan(dependencyOffset + 1, RawBytes[dependencyOffset]);
+
+    /// <summary>Stored alignment code: 0 for the compiler default, else log2(alignment) + 1.</summary>
+    public byte AlignCode { get; private init; }
+
+    private int descriptionOffset;
+    private int dependencyOffset;
+
     public CallingConvention DefaultCallingConvention => (CallingConvention)(Cm >> 4);
 
     /// <summary>Near pointer size from the cm byte, or 0 when unknown.</summary>
@@ -96,7 +111,9 @@ public sealed class TilHeader
         else
             throw new InvalidDataException($"unsupported TIL format 0x{format:X}");
 
+        int descriptionOffset = pos;
         string description = ReadShortString(data, ref pos);
+        int dependencyOffset = pos;
         string dependencies = ReadShortString(data, ref pos);
         byte compiler = data[pos++];
         byte cm = data[pos++];
@@ -132,6 +149,10 @@ public sealed class TilHeader
             SizeLongLong = sizeLongLong,
             SizeLongDouble = sizeLongDouble,
             Length = pos,
+            RawBytes = data[..pos].ToArray(),
+            AlignCode = (byte)align,
+            descriptionOffset = descriptionOffset,
+            dependencyOffset = dependencyOffset,
         };
     }
 

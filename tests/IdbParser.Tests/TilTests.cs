@@ -84,6 +84,9 @@ public class TilTests
         await Assert.That(header.PointerSize).IsEqualTo(4);
         await Assert.That(TilHeader.GetPointerSize(0x51, 4)).IsEqualTo(8);
         await Assert.That(header.Length).IsEqualTo(data.Length);
+        await Assert.That(header.RawBytes.AsSpan().SequenceEqual(data)).IsTrue();
+        await Assert.That(header.DependencyBytes.SequenceEqual("base1,base2"u8)).IsTrue();
+        await Assert.That(header.DescriptionBytes.SequenceEqual("desc"u8)).IsTrue();
     }
 
     private static TypeAttributes ReadSdacl(byte[] data) => new TypeStringReader(data).ReadSdacl();

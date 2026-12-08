@@ -718,7 +718,7 @@ Type or symbol entry ([rs] `til.rs`, V:np_u, default.exe, 3dpinball):
 
 | Field | Notes |
 |---|---|
-| u32 flags | 0x7FFFFFFF or 0xFFFFFFFF; bit 31 means a u64 ordinal (format >= 0x12). 0x7FFFFFFE: u32 length and that many bytes follow instead of the fields below ([rs] `ida_reader.rs`, no sample) |
+| u32 flags | 0x7FFFFFFF or 0xFFFFFFFF; bit 31 means a u64 ordinal (format >= 0x12). 0x7FFFFFFE: u32 length and that many bytes follow instead of the fields below ([rs] `ida_reader.rs`; no sample, none in the 54 database TILs and 129 IDA 9.3 stock TILs) |
 | C string | name |
 | u32 or u64 | ordinal |
 | C string | type string (`type_t[]`) |
@@ -772,7 +772,7 @@ After the first byte ([sdk typeinf.hpp] [rs] `til/*.rs`):
 | pointer | [closure data if flags 3] [TAH attributes] pointee type |
 | array | non-based: dt element count; based: da; [TAH] element type |
 | function | [spoiled register list if CM_CC_SPOILED] cm byte; [TAH] return type; [argloc if special cc]; unless VoidArg: dt N, then N x ([0xFF + de flags] type [argloc]). The flags come before the argument they belong to (V:ntapi64_win10 `NtWaitForMultipleObjects`: `0xFF 0x48` precedes arg 2) |
-| complex | dt N. N = 0: p_string name (forward reference). N = 0x7FFE: de N follows. struct/union: pack = N & 7, members = N >> 3, [SDACL attributes], members x (type [value repr if udt bit 0x200] [SDACL] [ext offset if udt bit 0x400]) [ext total size if 0x400]. enum: N members, [TAH], bte byte, deltas. typedef: p_string name, or `#` + de ordinal |
+| complex | dt N. N = 0: p_string name (forward reference). N = 0x7FFE: de N follows, and a de N of 0 is an empty struct or enum, not a reference ([sdk typeinf.hpp] BT_COMPLEX comment; V:default.exe 537 types such as `cR310::FLAG` = `2D FF FF 40 83`, an enum with no members and bte 0x83, and `0D FF FF 40 F1 80 01`, an empty struct with SDACL 0x80). struct/union: pack = N & 7, members = N >> 3, [SDACL attributes], members x (type [value repr if udt bit 0x200] [SDACL] [ext offset if udt bit 0x400]) [ext total size if 0x400]. enum: N members, [TAH], bte byte, deltas. typedef: p_string name, or `#` + de ordinal |
 | bitfield | dt (width << 1 \| unsigned), [TAH] |
 
 TAH attribute blocks start with 0xFE. Function argument attributes start with
@@ -841,6 +841,13 @@ np_u (cc VC, cm 0x51); `ntapi64_win10.til` (cm 0x51) gives size 4 pointers in
 the MIPS host. The host's compiler also picks `__attribute__((aligned(n)))`
 (GNU) or `__declspec(align(n))` (V:3dpinball in both hosts). Local types use
 their own database's cc (V:np_u, Devil4).
+
+#### Coverage
+
+Every symbol and type entry of the 54 database TILs and the 129 IDA 9.3 stock
+TILs (11.7M entries) decodes with the type string, field names and field
+comments consumed to their last byte; the entries fill each bucket exactly and
+no TIL has bytes after the last bucket (V:all, TilLosslessTests).
 
 #### IDA output observed
 

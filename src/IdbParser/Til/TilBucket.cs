@@ -22,8 +22,10 @@ public enum StorageClass : byte
 public readonly ref struct TilEntry
 {
     internal TilEntry(int index, ulong ordinal, ReadOnlySpan<byte> name, ReadOnlySpan<byte> type, ReadOnlySpan<byte> comment,
-        ReadOnlySpan<byte> fieldNames, ReadOnlySpan<byte> fieldComments, StorageClass storageClass)
+        ReadOnlySpan<byte> fieldNames, ReadOnlySpan<byte> fieldComments, StorageClass storageClass, uint flags, ReadOnlySpan<byte> raw)
     {
+        Flags = flags;
+        Raw = raw;
         Index = index;
         Ordinal = ordinal;
         Name = name;
@@ -36,6 +38,15 @@ public readonly ref struct TilEntry
 
     /// <summary>Position in the bucket.</summary>
     public int Index { get; }
+
+    /// <summary>Leading u32: 0x7FFFFFFF or 0xFFFFFFFF (wide ordinal), or 0x7FFFFFFE for an opaque entry.</summary>
+    public uint Flags { get; }
+
+    /// <summary>The whole stored entry, flags included.</summary>
+    public ReadOnlySpan<byte> Raw { get; }
+
+    /// <summary>Length-prefixed entry (flags 0x7FFFFFFE): no fields are decoded, only <see cref="Raw"/>.</summary>
+    public bool IsOpaque => Flags == TilBucket.LengthPrefixedFlag;
     public ulong Ordinal { get; }
     public ReadOnlySpan<byte> Name { get; }
 
@@ -52,11 +63,14 @@ public readonly ref struct TilEntry
 }
 
 /// <summary>Macro record; value bytes >= 0x80 refer to parameter (byte &amp; 0x7F).</summary>
-public readonly ref struct TilMacro(ReadOnlySpan<byte> name, int parameterCount, bool hasParameters, ReadOnlySpan<byte> value)
+public readonly ref struct TilMacro(ReadOnlySpan<byte> name, ushort flags, ReadOnlySpan<byte> value)
 {
+    /// <summary>Stored u16: parameter count in the low byte, 0x100 when the macro takes parameters.</summary>
+    public ushort Flags { get; } = flags;
+
     public ReadOnlySpan<byte> Name { get; } = name;
-    public bool HasParameters { get; } = hasParameters;
-    public int ParameterCount { get; } = parameterCount;
+    public bool HasParameters => (Flags & 0x100) != 0;
+    public int ParameterCount => Flags & 0xFF;
     public ReadOnlySpan<byte> Value { get; } = value;
 
     public string GetName() => Encoding.UTF8.GetString(Name);
@@ -68,7 +82,7 @@ public readonly ref struct TilMacro(ReadOnlySpan<byte> name, int parameterCount,
 /// </summary>
 public sealed unsafe class TilBucket
 {
-    private const uint LengthPrefixedFlag = 0x7FFFFFFE;
+    internal const uint LengthPrefixedFlag = 0x7FFFFFFE;
 
     private readonly byte* data;
     private readonly int length;
@@ -78,8 +92,13 @@ public sealed unsafe class TilBucket
     private int[]? offsets;
     private int[]? sortedByName;
 
-    internal TilBucket(byte* data, int length, int count, bool wideOrdinals, bool isMacros, byte[]? owner = null)
+    private readonly byte* packed;
+    private readonly int packedLength;
+
+    internal TilBucket(byte* data, int length, int count, bool wideOrdinals, bool isMacros, byte[]? owner = null, byte* packed = null, int packedLength = 0)
     {
+        this.packed = packed;
+        this.packedLength = packedLength;
         this.owner = owner;
         this.data = data;
         this.length = length;
@@ -91,6 +110,18 @@ public sealed unsafe class TilBucket
     internal static TilBucket Empty { get; } = new(null, 0, 0, false, false);
 
     public int Count { get; }
+
+    /// <summary>Uncompressed size of the entries in bytes, as stored in the bucket header.</summary>
+    public int Size => length;
+
+    /// <summary>The bucket was stored zlib-compressed (TIL flag Zip).</summary>
+    public bool IsCompressed => packed is not null;
+
+    /// <summary>Stored zlib stream of a compressed bucket; empty otherwise.</summary>
+    public ReadOnlySpan<byte> CompressedBytes => new(packed, packedLength);
+
+    /// <summary>The entries as stored (after decompression).</summary>
+    public ReadOnlySpan<byte> Bytes => Span;
 
     private ReadOnlySpan<byte> Span => new(data, length);
 
@@ -119,7 +150,7 @@ public sealed unsafe class TilBucket
         ushort flags = BinaryPrimitives.ReadUInt16LittleEndian(span.Slice(pos, 2));
         pos += 2;
         var value = ReadCString(span, ref pos);
-        return new TilMacro(name, flags & 0xFF, (flags & 0x100) != 0, value);
+        return new TilMacro(name, flags, value);
     }
 
     public Enumerator GetEnumerator() => new(this);
@@ -193,13 +224,14 @@ public sealed unsafe class TilBucket
 
     private TilEntry ReadEntry(ReadOnlySpan<byte> span, scoped ref int pos, int index)
     {
+        int start = pos;
         uint flags = BinaryPrimitives.ReadUInt32LittleEndian(span.Slice(pos, 4));
         pos += 4;
         if (flags == LengthPrefixedFlag)
         {
             int size = (int)BinaryPrimitives.ReadUInt32LittleEndian(span.Slice(pos, 4));
             pos += 4 + size;
-            return new TilEntry(index, 0, default, default, default, default, default, StorageClass.Unknown);
+            return new TilEntry(index, 0, default, default, default, default, default, StorageClass.Unknown, flags, span[start..pos]);
         }
         if (flags is not 0x7FFFFFFF and not 0xFFFFFFFF)
             throw new InvalidDataException($"TIL entry {index}: unknown flags 0x{flags:X8}");
@@ -220,7 +252,7 @@ public sealed unsafe class TilBucket
         var fields = ReadCString(span, ref pos);
         var fieldComments = ReadCString(span, ref pos);
         var storage = (StorageClass)span[pos++];
-        return new TilEntry(index, ordinal, name, type, comment, fields, fieldComments, storage);
+        return new TilEntry(index, ordinal, name, type, comment, fields, fieldComments, storage, flags, span[start..pos]);
     }
 
     private static ReadOnlySpan<byte> ReadCString(ReadOnlySpan<byte> span, scoped ref int pos)

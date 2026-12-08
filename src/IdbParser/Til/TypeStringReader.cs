@@ -81,10 +81,14 @@ public ref struct TypeStringReader(ReadOnlySpan<byte> data)
         throw new InvalidDataException("de value longer than 5 bytes");
     }
 
-    /// <summary>dt count, or for 0x7FFE a following de count.</summary>
-    public uint ReadDtDe()
+    /// <summary>
+    /// dt count, or for 0x7FFE a following de count. <paramref name="isReference"/> is true only for a
+    /// dt of 0; a de count of 0 is an empty type, not a reference.
+    /// </summary>
+    public uint ReadDtDe(out bool isReference)
     {
         int n = ReadDt();
+        isReference = n == 0;
         return n == 0x7FFE ? ReadDe() : (uint)n;
     }
 

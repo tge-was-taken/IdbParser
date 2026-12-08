@@ -197,6 +197,7 @@ bitfield TilTypeByte {
 //             CC special]; unless VoidArg: dt N then N x ([0xFF de flags] type [argloc]);
 //             the flags precede their argument (ntapi64_win10).
 //   Complex:  dt N; N == 0 -> p_string name (forward ref); N == 0x7FFE -> de N.
+//             A de N of 0 is an empty struct or enum, not a forward ref (default.exe).
 //             struct/union: pack = N & 7, members = N >> 3; [SDACL attrs];
 //             members x (type [value repr if attrs 0x200] [SDACL attrs]
 //             [ext bit offset if attrs 0x400]) [ext total size if 0x400].
