@@ -43,6 +43,8 @@ Facts marked only with a source tag have no sample that confirms them.
 | ctdata-types | 9.3 | IDA2 | v910 | a ctdata copy with 20 structs added by idat 9.3 (names with non-ASCII bytes) |
 | np_u-dt | 9.3 | IDA2 | v910 | an np_u copy with names folders `/A`, `/A/B`, `/C` made by idat 9.3 (`edits.py` mkdir and move) |
 | np_u-seg | 9.3 | IDA2 | v910 | an np_u copy with segment NEWSEG 0x140040000-0x140042000 and three data items made by idat 9.3 (`edits.py` segadd, data) |
+| FlawedGrace, ComRAT-Orchestrator | 7.5 | IDA1 / IDA2 | v6 | `resources/idbs/` in [rs]; version 0 folder records with user folders in `funcs` and `tinfos` |
+| k75-dt, k76-dt | 7.5 / 7.6 | IDA2 / IDA1 | v6 | kernel32-v7.5.i64 and kernel32-v7.6.idb with names folder `/A` and functions folder `/F` added by the library (`scratch/craftdt`), in the stored record form; loaded by IDA 9.3 with the folders shown |
 
 IDA 9.3 load tests run idat in batch mode on copies written by idbparser or
 changed in one field (`scripts/groundtruth/validate.sh`, `mutate.cs`); "I:name"
@@ -606,7 +608,7 @@ NAM, ID2 and every name/comment record equal idbparser's typed edits byte for by
 | FF_REF implies FF_LABL on heads without a name (exceptions only in kernel32 v5-v7.6, default.exe, SLUS: 1 to 85 each) | V:all 54 |
 | Long names get id = highest + 1 (np_u: 2), `N` value `00` + BE id, blob at `S id*256` of node 0xFF..00 | I:np_u |
 | No aflags change on rename/delete | I:np_u |
-| `$ dirtree/names` (names folder tree, see Folder trees) is not synced with NAM by IDA on load (stale entries show as empty paths, new names are missing), but rebuilt from the names, without user folders, when the node is missing. `set_name` links the address into the root folder, also when another folder already holds it (then it is in both); deleting a name unlinks it from its folder, which stays even when empty | I:np_u, I:np_u-dt |
+| `$ dirtree/names` (names folder tree, see Folder trees) is not synced with NAM by IDA on load (stale entries show as empty paths, new names are missing), but rebuilt from the names, without user folders, when the node is missing. `set_name` links the address into the root folder, also when another folder already holds it (then it is in both); deleting a name unlinks it from its folder when IDA saves (see Folder trees), and the folder stays even when empty | I:np_u, I:np_u-dt, I:k75-dt |
 
 Text encoding: comment strings are UTF-8 in databases with idainfo version 700
 and later. Older databases store them in the OEM code page of the machine that
@@ -646,25 +648,58 @@ IDA 7.5+ keeps the folders of its list views (`names`, `funcs`, `imports`,
 ([sdk dirtree.hpp] names the views; the layout below is observed). Folder i is
 a blob on `S i * 0x10000`; folder 0 is the root (V:np_u-dt, made by IDA 9.3
 `dirtree_t.mkdir` and `rename` on an np_u copy: `/A` at `S 0x10000`, `/A/B`
-at `S 0x20000`, `/C` at `S 0x30000`). Folder record, IDA 7.7+ form:
+at `S 0x20000`, `/C` at `S 0x30000`). A record longer than 1024 bytes
+continues on the next supval indexes (`S i * 0x10000 + 1`, ...), as any blob.
+
+An "ea" below is a `dd` in 32-bit (`IDA1`) databases and a `dq` (two `dd`) in
+`IDA2` ones, also for 32-bit processors (V:kernel32-v7.6.idb, FlawedGrace.idb;
+V:ctdata). Entry values add up modulo 2^32 or 2^64. The record has two forms,
+told apart by the first byte ([rs] `id0/dirtree.rs` reads both).
+
+Version 1 (IDA 7.6 on; V:kernel32-v7.6.idb, Devil4, np_u-dt):
 
 | Field | Encoding |
 |---|---|
 | version | u8, 1 |
 | name | bytes + NUL; empty for the root |
-| parent | dq, folder index (0 for the root and its children) |
-| flags | dd: 4 in IDA 9.x saves, 0 in the IDA 7.7 sample (Devil4, whose root entries are not in ascending order); meaning unknown |
+| parent | ea, folder index (0 for the root and its children) |
+| flags | dd, 0 or 4 (see below) |
 | count | dd, number of entries |
-| entries | count dq deltas: entry value = previous value + delta (mod 2^64), starting from 0. A value is a folder index for a subfolder, an inode otherwise (the address for `names` and `funcs`, the ordinal for `tinfos`) |
+| entries | count ea deltas: entry value = previous value + delta, starting from 0. A value is a folder index for a subfolder, an inode otherwise (the address for `names` and `funcs`, the ordinal for `tinfos`) |
 | runs | dd run lengths alternating subfolders and inodes, subfolders first, until they add up to count; a single `00` when count is 0 |
 
-IDA 9.3 keeps entries in ascending value order, so subfolders (small indexes)
-come first and the runs are usually `<subfolders> <inodes>` (V:np_u-dt: root
-`01 00 00 00 04 86 97 01 00 02 00 ...` = 1687 entries, folders 1 and 3, then
-addresses; trailer `02 86 95`). All 7.7+ records of the samples re-encode to
-the same bytes with shortest-form packed integers (V:all samples with
-database version 770+). IDA 7.6 and older records have no flags field and a
-different entry encoding (V:kernel32-v7.6.idb, default.exe.idb; not read).
+Version 0 (IDA 7.5 and older, database version 700; V:kernel32-v7.5.i64,
+kernel32-v7.5.idb, default.exe, FlawedGrace, ComRAT-Orchestrator):
+
+| Field | Encoding |
+|---|---|
+| version | u8, 0 |
+| name | bytes + NUL |
+| parent | ea |
+| flags | u8, 0 in every sample |
+| groups | to the end of the record: dd count, then count ea values, the first absolute and the rest deltas from the previous one; groups alternate subfolders and inodes, subfolders first. Every sample has exactly two groups, also when both are empty (`00 00 00 00 00 00` in a 32-bit database) |
+
+Flags bit 2 (4) marks a folder kept in ascending inode order: every folder
+with it has ascending inodes, and IDA inserts a new inode before the first
+larger one (V:all samples; I:np_u, np_u-dt). Folders without it (all version 0
+records, IDA 7.6 to 8.x trees: kernel32-v7.6, Devil4, gcc, madame) are in
+insertion order, and IDA 9.3 appends a new inode at the end (I:kernel32-v7.5,
+kernel32-v7.6 t1 e3, k75-dt e5; also the types it converts from `$ structs`
+on load). IDA 9.3 starts new trees with flag 4 (np_u, ctdata).
+
+IDA 9.3 rewrites only the folders whose entries changed, in version 1 form
+with the flags kept; unchanged folders keep their stored bytes, version 0
+included (I:kernel32-v7.5.i64 t1 save and e1: root of `funcs` and `names` 0 ->
+1, flags 0; `/pdb` in `tinfos` stays version 0). A deleted name or function
+leaves its folder only when IDA saves: one deleted and created again in the
+same session keeps its folder and position, and since `set_name`/`add_func`
+link the inode into the root when the root does not hold it, it is then in
+both its folder and the root (I:k75-dt e5; kernel32-v7.5 e2 leaves the
+records unchanged). The library does the same within one `IdbFile` (record
+bytes equal to IDA's for kernel32-v7.5 e1 to e3 and k75-dt e4, e5).
+
+All records of the samples re-encode to the same bytes with shortest-form
+packed integers (V:all samples).
 
 ### Address nodes
 
