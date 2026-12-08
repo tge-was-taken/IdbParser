@@ -49,7 +49,10 @@ public sealed class FlagTable
         return MemoryMarshal.Cast<byte, uint>(bytes);
     }
 
-    /// <summary>Flags of one address: ID1 first, then an ID2 entry that starts at the address.</summary>
+    /// <summary>
+    /// Flags of one address: ID1 first, then the ID2 entry at the address. An address inside an
+    /// ID2 item without its own entry is a tail without a value.
+    /// </summary>
     public bool TryGetFlags(ulong ea, out uint flags)
     {
         int index = FindRange(ea);
@@ -60,22 +63,41 @@ public sealed class FlagTable
             return true;
         }
         var entries = SparseEntries;
+        int i = FindLastSparse(entries, ea);
+        if (i >= 0 && entries[i].Start == ea)
+        {
+            flags = entries[i].Flags;
+            return true;
+        }
+        // Tail entries have length 0; the item length is on the head entry.
+        for (; i >= 0; i--)
+        {
+            var e = entries[i];
+            if (e.Length == 0 && ByteFlags.IsTail(e.Flags))
+                continue;
+            if (ea - e.Start < e.Length)
+            {
+                flags = ByteFlags.ClassTail;
+                return true;
+            }
+            break;
+        }
+        flags = 0;
+        return false;
+    }
+
+    private static int FindLastSparse(ReadOnlySpan<SparseFlags> entries, ulong ea)
+    {
         int lo = 0, hi = entries.Length - 1;
         while (lo <= hi)
         {
             int mid = (lo + hi) >>> 1;
-            if (entries[mid].Start < ea)
+            if (entries[mid].Start <= ea)
                 lo = mid + 1;
-            else if (entries[mid].Start > ea)
-                hi = mid - 1;
             else
-            {
-                flags = entries[mid].Flags;
-                return true;
-            }
+                hi = mid - 1;
         }
-        flags = 0;
-        return false;
+        return hi;
     }
 
     public uint GetFlags(ulong ea) => TryGetFlags(ea, out uint flags) ? flags : 0;
