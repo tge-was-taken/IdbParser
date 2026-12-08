@@ -220,6 +220,15 @@ public sealed class Id2Writer
         address = entry.Start;
     }
 
+    /// <summary>Copies an entry of the existing ID2 section in as read, for a section kept byte for byte.</summary>
+    public void AddRaw(ReadOnlySpan<byte> raw)
+    {
+        BufferWriting.WriteBytes(output, raw);
+    }
+
+    /// <summary>Address the next entry added is encoded against.</summary>
+    public ulong Address => address;
+
     public void Finish()
     {
         ulong mask = wordSize == 8 ? ulong.MaxValue : uint.MaxValue;

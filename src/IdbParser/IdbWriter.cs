@@ -404,6 +404,7 @@ public static class IdbWriter
             SectionKind.Id1 => WriteId1(input, output),
             SectionKind.Nam => WriteNam(input, output),
             SectionKind.Til when section.Length > 0 => TilWriter.GetSectionSteps(input.LocalTypes!, output),
+            SectionKind.Id2 when input.Flags.Id2Layout is not null && input.Flags.HasId2Edits => WriteId2Edits(input, output),
             SectionKind.Id2 when input.Flags.Id2Layout is not null => WriteId2(input, output),
             _ => CopySection(section, output),
         };
@@ -468,6 +469,27 @@ public static class IdbWriter
     private static IEnumerable<double> WriteId2(IdbFile input, IBufferWriter<byte> output)
     {
         var flags = input.Flags;
+        var raw = flags.SparseRawEntries();
+        var kept = flags.Id2Layout!;
+        var writer = new Id2Writer(output, input.Header.WordSize, kept.FirstRanges, kept.SecondRanges);
+        int total = raw.Length;
+        for (int start = 0; start < total; start += SparseChunk)
+        {
+            int end = Math.Min(start + SparseChunk, total);
+            for (int i = start; i < end; i++)
+                writer.Add(raw[i].Entry);
+            yield return (double)end / total;
+        }
+        writer.Finish();
+    }
+
+    /// <summary>
+    /// Rebuilds ID2 from an edited section: the entries the database kept, unchanged, then the
+    /// entries the edits added. Entries the edits replaced are written from the database.
+    /// </summary>
+    private static IEnumerable<double> WriteId2Edits(IdbFile input, IBufferWriter<byte> output)
+    {
+        var flags = input.Flags;
         var layout = flags.Id2Layout!;
         var writer = new Id2Writer(output, input.Header.WordSize, layout.FirstRanges, layout.SecondRanges);
         int total = flags.SparseEntries.Length;
@@ -478,6 +500,8 @@ public static class IdbWriter
                 writer.Add(flags.SparseEntries[i]);
             yield return (double)end / total;
         }
+        foreach (var entry in flags.AddedSparseEntries)
+            writer.Add(entry);
         writer.Finish();
     }
 

@@ -19,6 +19,12 @@ public readonly record struct Id1Header(uint Magic, uint Version, uint RangeCoun
 public readonly record struct AddressRange(ulong Start, ulong End);
 
 /// <summary>
+/// One item stored in the ID2 section: <see cref="Start"/> to <see cref="End"/> is the item,
+/// <see cref="Next"/> the following item or address. A tail entry has no byte value of its own.
+/// </summary>
+public readonly record struct SparseEntry(ulong Start, ulong End, ulong Next, uint Flags, bool IsTail);
+
+/// <summary>
 /// ID2 layout apart from the entries: the two range lists and the number of bytes the decoder
 /// consumed, terminator included.
 /// </summary>
@@ -46,6 +52,7 @@ public sealed class FlagTable
     private SparseFlags[]? sparse;
     private Id2Layout? id2Layout;
     private SortedDictionary<ulong, uint>? id1Edits;
+    private readonly List<SparseFlags>? added = null;
     private MergedRange? merged;
 
     internal FlagTable(Section? id1, Section? id2, int wordSize)
@@ -176,6 +183,104 @@ public sealed class FlagTable
             return;
         sparse![i] = entry with { Flags = updated };
         HasId2Edits = true;
+    }
+
+    /// <summary>ID2 entries added by edits, in address order; written after the entries the database kept.</summary>
+    internal IReadOnlyList<SparseFlags> AddedSparseEntries => added ?? (IReadOnlyList<SparseFlags>)[];
+
+    /// <summary>
+    /// ID2 items in order (spec: ID2). Tail entries are not items: they only say that the address
+    /// has its own flag word, so it is not covered by the item before it. The last item reaches the
+    /// end of the section.
+    /// </summary>
+    public IReadOnlyList<SparseEntry> EnumerateItems()
+    {
+        var entries = SparseEntries;
+        var items = new List<SparseEntry>();
+        for (int i = 0; i < entries.Length; i++)
+        {
+            var e = entries[i];
+            if (e.Length == 0)
+            {
+                if (ByteFlags.IsTail(e.Flags))
+                    continue;
+                uint flags = e.Flags;
+                ulong next = i + 1 < entries.Length ? entries[i + 1].Start : SparseEnd();
+                items.Add(new SparseEntry(e.Start, e.Start + ByteSize(flags), next, flags, false));
+                continue;
+            }
+            var flags2 = e.Flags;
+            // Head entries with the tail class are items without a byte layout IDA could give a
+            // length; they run up to the entry after them.
+            ulong end = ByteFlags.IsTail(flags2)
+                ? (i + 1 < entries.Length ? entries[i + 1].Start : e.Start + e.Length)
+                : e.Start + e.Length;
+            items.Add(new SparseEntry(e.Start, end, i + 1 < entries.Length ? entries[i + 1].Start : SparseEnd(), flags2, false));
+        }
+        return items;
+    }
+
+    /// <summary>Length in bytes of the value of one data item type; 1 when the type has no fixed size.</summary>
+    public static ulong ByteSize(uint flags) => (flags & ByteFlags.DataTypeMask) >> 28 switch
+    {
+        1 => 2,
+        2 => 4,
+        3 => 8,
+        4 => 10,
+        7 => 16,
+        8 => 4,
+        9 => 8,
+        0xA => 16,
+        0xE => 32,
+        0xF => 64,
+        _ => 1,
+    };
+
+    /// <summary>Address after the last stored item: the last range end, or the end of the last ID2 entry.</summary>
+    internal ulong SparseEnd()
+    {
+        ulong end = ranges.Length > 0 ? ranges[^1].End : 0;
+        foreach (var entry in SparseEntries)
+        {
+            ulong item = entry.Start + (entry.Length == 0 ? 1 : entry.Length);
+            end = Math.Max(end, item);
+        }
+        return end;
+    }
+
+    /// <summary>ID2 entries and the length of each entry as stored, for a writer that keeps the section byte for byte.</summary>
+    internal (SparseFlags Entry, int RawLength)[] SparseRawEntries()
+    {
+        var entries = SparseEntries;
+        var raw = new (SparseFlags, int)[entries.Length];
+        ulong address = 0;
+        var data = id2!.AsSpan();
+        int at = 9 + RangeListLength(data, 9, wordSize, out _);
+        at += RangeListLength(data, at, wordSize, out _);
+        for (int i = 0; i < entries.Length; i++)
+        {
+            var r = new PackedReader(data[at..]);
+            address += r.ReadEa(wordSize);
+            uint flags = r.ReadDd();
+            ulong length = r.ReadEa(wordSize);
+            raw[i] = (new SparseFlags(address, flags, length), (int)r.Position);
+            at += (int)r.Position;
+        }
+        return raw;
+    }
+
+    private static int RangeListLength(ReadOnlySpan<byte> data, int at, int word, out int length)
+    {
+        // The two range lists are encoded, so the entry area starts at the decoded length.
+        ulong address = 0;
+        var r = new PackedReader(data[at..]);
+        length = (int)r.ReadDd();
+        for (uint i = 0; i < length; i++)
+        {
+            address += r.ReadEa(word);
+            address += r.ReadEa(word);
+        }
+        return r.Position;
     }
 
     private sealed record MergedRange(FlagRange Range, uint[] Words);
