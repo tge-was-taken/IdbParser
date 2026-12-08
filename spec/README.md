@@ -100,7 +100,8 @@ offset 0, so this is undecided.
 | 0xFC | count x 8 | snapshot records; id0 follows | V:Devil4 snapshot |
 
 CRC32 covers the stored bytes after the section header, compressed bytes when
-the section is compressed (V:Devil4 nam and id2, kernel32-v6.5 til).
+the section is compressed (V:Devil4 nam and id2, kernel32-v6.5 til; V:default.exe
+all five section checksums match).
 
 ### Section header (v1 to v6)
 
@@ -140,7 +141,8 @@ in any order; follow the offsets ([rs]). Offset 0 means absent.
 
 Data stream: the sections back to back in slot order, no per-section header,
 then a u32 CRC32 of all preceding uncompressed stream bytes ([py], V:np_z
-computed 0x30adead2 = stored, V:np_u). With zstd the stream is one or more
+computed 0x30adead2 = stored, V:np_u uncompressed stream computed 0x62598F04
+= stored). With zstd the stream is one or more
 zstd frames; [py] says a new frame starts every 32 MiB of input. A compressed
 file has no random access: reaching TIL or ID2 means decompressing everything
 before it ([rs]).
@@ -222,7 +224,9 @@ netnode.hpp] [idbutil]).
 | `.` + node id + tag + index (BE word) | altval, supval, other array tags | [sdk netnode.hpp], V:np_u |
 | `.` + node id + `H` + key string | hashval | [sdk netnode.hpp] |
 
-Node ids: an address is its own node id. Internal nodes have the top byte 0xFF
+Node ids: an address node id is `address + netdelta`, where netdelta is an
+`idainfo` field ([rs] `id0/root_info.rs`; V:np_u, where addresses are their
+own node ids). An address is otherwise its own node id. Internal nodes have the top byte 0xFF
 (Root Node is 0xFF000002 in 32-bit, 0xFF00000000000002 in 64-bit) ([idbutil],
 V:np_u, default.exe). Index and node id are big-endian in the key so keys
 sort by number; negative indexes (two's complement) sort last (V:np_u).
@@ -240,9 +244,16 @@ sort by number; negative indexes (two's complement) sort last (V:np_u).
 
 Blobs are stored as consecutive supvals of one tag, at most 1024 bytes each,
 index = start index + chunk number ([sdk netnode.hpp] blob API; layout not
-checked on samples). Names longer than 511 bytes are `N\0` + blob reference
-([idbutil], unverified). Pre-5.0 databases also used `n` and `-` keys
+checked on samples). Pre-5.0 databases also used `n` and `-` keys
 ([idbutil], unverified).
+
+Long names: a name over 511 bytes cannot be a key. Its `N` value on the node,
+and the key `N\0` + BE name id that maps back to the node, hold a 0 byte + the
+name id as a BE word. The text is a blob on the node `0xFF..00`, tag `S`,
+starting at index `id * 256` (V:np_u: node 0x140025470 has name value `00` + 8
+zero bytes, and its 667-byte name is at `S 0x0` of node 0xFF00000000000000; the
+second long name is at `S 0x100`). Lookup by a long name needs a scan of the
+`N\0` keys.
 
 ### Packed integers
 
@@ -265,6 +276,9 @@ Used in function, segment and ID2 records. Payload is big-endian.
 ## ID0: main netnodes
 
 ### Root Node (`NRoot Node`, id 0xFF..02)
+
+The id is 0xFF000002 in kernel32-v7.5 but 0xFF000001 in IDA 5.0
+(V:kernel32-v5.0), so find the node by its name.
 
 | Key | Content | Src |
 |---|---|---|
@@ -313,6 +327,16 @@ Supval per function, index = start address, value = packed record ([rs]
 | tail chunk: owner as `start - value` (ea), dw, then dd if that dw is 0; the subtraction wraps at the word size for tails below their owner | [rs], V:kernel32-v5.0 to v7.5 (tail 0x6890159F of 0x689021A1) |
 | optional full flags (dq) | [rs] |
 
+Function comments are on the `$ funcs` node itself: tag `C` (comment) and `R`
+(repeatable), index = function start, value = NUL-terminated text ([pidb]
+`idapython.py` get_func_cmt, V:func_comment "function comment" and "repeatable
+function comment"). A value that starts with the u32 0x01020304 is not text: it
+is that marker as a word, then a word with the id of a node whose `S` supvals
+from index 0 are the comment lines, joined with `\n` ([rs] `id0/db.rs`
+func_cmt; no sample has this form). [rs] reads the node id from the `$ funcs`
+value at index `address + netdelta`, the code from the first value; they agree
+when netdelta is 0.
+
 Per-function data lives on the start address netnode: S 0x3000 function type
 string (TIL encoding), S 0x3001 argument names (V:np_u `wWinMain`).
 
@@ -331,8 +355,12 @@ V:np_u first fields):
 | 16 default segment register values | ea each |
 | color | dd |
 
-`$ segstrings` S 0 holds the segment name strings ([rs] `id0/segment.rs`,
-V:np_u contains ".text", "CODE").
+Name and class are string ids into `$ segstrings` (0 = none). Each `S` supval
+of `$ segstrings` is a record: `dd` first id, `dd` end id (exclusive), then for
+each id in order `dd` length + that many bytes ([rs] `id0/segment.rs`, V:np_u:
+`S 0` = `01 0C 05 ".text" 04 "CODE" 05 "fothk" ...`, ids 1 to 11). Databases
+without `$ segstrings` (V:kernel32-v5.0) use a node `0xFF..00 | id` whose name
+is the string.
 
 ### Names and comments
 
@@ -351,8 +379,30 @@ and later. Older databases store them in the OEM code page of the machine that
 wrote them; IDA 9.3 shows byte 0xCD of kernel32-v5.0 (idainfo 480) comment
 0x68941790 as U+2550, the CP437 mapping (V:kernel32-v5.0).
 
-Other netnodes seen in [rs]: `$ fileregions`, `$ entry points`, `$ segregs`,
-`$ patches`, `$ dirtree/*` (9.x folder trees).
+### Entry points (`N$ entry points`)
+
+| Key | Content | Src |
+|---|---|---|
+| A key | address + 1 (LE word); key = export ordinal, or the address when the entry has no ordinal | [pidb] `analysis.py`, [rs] `id0/db.rs`, V:np_u (`A 0x1400019C0` = 0x1400019C1) |
+| S key | entry name, NUL-terminated | same, V:np_u (`wWinMainCRTStartup`) |
+| F key | forwarded symbol name | [rs] `id0/db.rs` |
+| A -1 | entry count | V:np_u (1) |
+| I n | address of the n-th entry (no +1), n from 1; not read by the code | V:np_u (`I 1` = 0x1400019C0) |
+
+### Imports (`N$ imports`)
+
+| Key | Content | Src |
+|---|---|---|
+| A i | id of the module node of module i, i from 0 | [pidb] `analysis.py`, V:np_u (`A 0` = 0xFF0000000000004B, the GDI32 node) |
+| S i | module name | [py] `idbtool.py`, V:np_u (GDI32) |
+
+Module node: `S address` = name for an import by name, `A ordinal` = address for
+an import by ordinal ([py] `idbtool.py`, V:np_u imports by name). [py] says the
+list value is the node id + 1; on np_u it is the node id itself, and the code
+uses it as is.
+
+Other netnodes seen in [rs]: `$ fileregions`, `$ segregs`, `$ patches`,
+`$ dirtree/*` (9.x folder trees).
 
 ### Types
 
@@ -388,6 +438,10 @@ Words are 8 bytes in `IDA2` files even for 32-bit targets (V:gta3).
 `Va4` appears in header v1, v4 and v5 files (V:kernel32 series).
 
 ### Flag word
+
+IDA 9.3 `get_flags` returns the word without the byte value and has-value bit;
+`get_full_flags` returns the stored word, so the ground truth uses it
+(observed with the IDAPython API on np_u).
 
 | Bits | Meaning | Src |
 |---|---|---|
