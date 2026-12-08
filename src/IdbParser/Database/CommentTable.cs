@@ -129,7 +129,10 @@ public sealed class CommentTable
     }
 
     /// <summary>Every comment and extra line on address nodes, in address order. One pass over the tree.</summary>
-    public CommentEnumerator GetEnumerator() => new(store, netDelta, encoding);
+    public CommentEnumerator GetEnumerator() => new(store, netDelta, encoding, 0);
+
+    /// <summary>Comments and extra lines from address <paramref name="first"/> on, in address order.</summary>
+    public CommentEnumerator EnumerateFrom(ulong first) => new(store, netDelta, encoding, first);
 
     internal static ReadOnlySpan<byte> TrimText(ReadOnlySpan<byte> bytes)
     {
@@ -157,17 +160,19 @@ public ref struct CommentEnumerator
     private readonly NetnodeStore? store;
     private readonly ulong netDelta;
     private readonly Encoding? encoding;
+    private readonly ulong first;
     private BTreeCursor? cursor;
     private bool started;
     private ulong address;
     private CommentKind kind;
     private int line;
 
-    internal CommentEnumerator(NetnodeStore store, ulong netDelta, Encoding encoding)
+    internal CommentEnumerator(NetnodeStore store, ulong netDelta, Encoding encoding, ulong first)
     {
         this.store = store;
         this.netDelta = netDelta;
         this.encoding = encoding;
+        this.first = first;
     }
 
     public readonly CommentEnumerator GetEnumerator() => this;
@@ -185,7 +190,7 @@ public ref struct CommentEnumerator
             started = true;
             cursor = store.Tree.RentCursor();
             Span<byte> start = stackalloc byte[9];
-            valid = cursor.Seek(start[..NetnodeKey.WriteNode(start, 0, word)]);
+            valid = cursor.Seek(start[..NetnodeKey.WriteNode(start, first == 0 ? 0 : first + netDelta, word)]);
         }
         else
         {

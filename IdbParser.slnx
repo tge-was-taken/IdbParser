@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/IdbParser/IdbParser.csproj" />
+    <Project Path="src/IdbParser.Native/IdbParser.Native.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/IdbParser.Tests/IdbParser.Tests.csproj" />

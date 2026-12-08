@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PublishAot>true</PublishAot>
+    <NativeLib>Shared</NativeLib>
+    <RootNamespace>IdbParser.Native</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsPackable>false</IsPackable>
+    <StripSymbols>true</StripSymbols>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Hex bytes. Keeps the gen0 budget, and so the RSS a host process pays, small. -->
+    <IlcArg Include="--runtimeopt:GCgen0size=400000" />
+  </ItemGroup>
+  <!-- The assembly cannot be named idbparser next to IdbParser, so the published library is renamed. -->
+  <Target Name="RenameNativeLibrary" AfterTargets="Publish" Condition="'$(NativeLib)' == 'Shared'">
+    <PropertyGroup>
+      <PublishedLibrary>$(PublishDir)$(NativeBinaryPrefix)$(TargetName)$(NativeBinaryExt)</PublishedLibrary>
+      <RenamedLibrary>$(PublishDir)$(NativeBinaryPrefix)idbparser$(NativeBinaryExt)</RenamedLibrary>
+    </PropertyGroup>
+    <Move SourceFiles="$(PublishedLibrary)" DestinationFiles="$(RenamedLibrary)" Condition="Exists('$(PublishedLibrary)')" />
+  </Target>
+  <ItemGroup>
+    <ProjectReference Include="../IdbParser/IdbParser.csproj" />
+  </ItemGroup>
+</Project>

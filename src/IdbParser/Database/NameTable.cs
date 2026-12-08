@@ -79,7 +79,7 @@ public sealed class NameTable
     public NamedAddressEnumerator EnumerateAddresses() => EnumerateAddresses(0);
 
     /// <summary>Listed addresses from <paramref name="first"/> on.</summary>
-    internal NamedAddressEnumerator EnumerateAddresses(ulong first)
+    public NamedAddressEnumerator EnumerateAddresses(ulong first)
     {
         long start = first == 0 ? 0 : FindStored(first, out _);
         int word = store.WordSize;
