@@ -449,6 +449,43 @@ when netdelta is 0.
 Per-function data lives on the start address netnode: S 0x3000 function type
 string (TIL encoding), S 0x3001 argument names (V:np_u `wWinMain`).
 
+### Function edits
+
+The calls below are [sdk] `funcs.hpp` and `frame.hpp`. Their stored changes were
+observed by running the IDAPython equivalents on copies of np_u (V:np_u) and of
+kernel32-v6.5 resaved by IDA 9.3 (V:k32up), then diffing the saved databases.
+Except where noted, the library writes the same records and the IDA export of
+its database equals the export of IDA's edited copy (V:np_u).
+
+| Call | Stored changes |
+|---|---|
+| `add_func(start, end)` | `$ funcs` supval with frame node = own address, flags 0x4200 (NoReturnPending, PurgedOk), no points; ID1 FunctionStart; a `$ funcords` entry and a `$ dirtree/funcs` entry |
+| `del_func(start)` | `$ funcs` supvals (comment and record), ID1 FunctionStart, S 0x1000 points and the stack variable operand types that refer to them, S 0x4000 to 0x7FFF (regvars, local labels, regargs), the S 0x10A000 frame with its member nodes and NAM entries, the per-function `$ vmm functions` and `$ toc` records, ignore_micro entries; the repeatable function comment moves to S 0x1 of the address node; tails with no other referer are deleted, a shared tail loses this referer |
+| `set_func_end(start, end)` | `$ funcs` size and point count; a grow only changes the size, a shrink also drops S 0x1000 points past the new end and clears FF_SP_READY and FF_PROLOG_OK; the frame node and frame sizes stay |
+| `set_func_flags(start, flags)` | `$ funcs` flags (the dw, and the dq when present); ID1 FunctionStart follows FF_FUNC |
+| `append_func_tail`, `remove_func_tail`, `set_tail_owner` | tail records of `$ funcs` (referer list and owner); a tail used by one function is deleted with the last referer |
+
+A shrink whose removed range contains a stack variable is more than a record
+change. IDA drops the frame members the removed code referenced, rewrites
+S 0x10A000 to the remaining `__saved_registers` and `__return_address` entries
+(np_u 331 to 60 bytes), may reset the frame sizes (k32up 32 to 4 and saved regs
+4 to 0; np_u keeps 208), clears FF_FRAME and sets FF_REANALYZE, and drops tails
+that no longer fit and all stack points. That needs the stack analysis, so
+`SetEnd` and `RemoveTail` refuse a shrink or tail removal that contains a stack
+variable operand (ID1 nibble 0xB or S 0x25) instead of losing the frame data.
+
+Databases saved before IDA 9.0 store the frame as a `$ F<ea>` node, and IDA 9.3
+rewrites every `$ funcs` record into the new form when it loads and saves them:
+a comment-only edit on kernel32-v6.5 changed all 4,218 records. Those edits are
+refused on such databases, detected as a frame node value that is neither 0, the
+no-frame value, nor `start | 1 << (bits - 8)`.
+
+Two edits are not reproduced because they need the processor module.
+`set_func_start` re-analyzes at the new start: the operand type nibbles change
+(np_u 0x1400016D0 to 0x1400016D9) and the `$ vmm functions` records are
+recomputed. The `set_frame_size` family rebuilds S 0x10A000 from the frame
+layout.
+
 ### Segments (`N$ segs`, `N$ segstrings`)
 
 `$ segs` supval per segment, index = start address ([rs] `id0/segment.rs`,
