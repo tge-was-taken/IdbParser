@@ -3,6 +3,7 @@
 import json
 import os
 
+import ida_ida
 import ida_pro
 import ida_typeinf
 import idc
@@ -50,6 +51,9 @@ def main():
         "name": til.name, "desc": til.desc, "nbases": til.nbases,
         "bases": [til.base(i).name for i in range(til.nbases)],
         "flags": til.flags, "ordinal_limit": ida_typeinf.get_ordinal_limit(til),
+        # Sizes and prints below depend on the host database's compiler settings.
+        "host_bitness": ida_ida.inf_get_app_bitness(),
+        "host_cc_id": ida_ida.inf_get_cc_id(), "host_cc_cm": ida_ida.inf_get_cc_cm(),
     }
     types = [record(til, n, ida_typeinf.NTF_TYPE) for n in named(til, ida_typeinf.NTF_TYPE)]
     symbols = [record(til, n, ida_typeinf.NTF_SYMM) for n in named(til, ida_typeinf.NTF_SYMM)]

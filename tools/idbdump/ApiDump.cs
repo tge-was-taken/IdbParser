@@ -67,6 +67,8 @@ internal static class ApiDump
         Line(output, "lflags", Hex(info.Lflags));
         if (info.NetDelta != 0)
             output.WriteLine($"net delta       0x{info.NetDelta:X}");
+        if (info.Compiler is { } cc)
+            Line(output, "compiler", $"{cc.Id}{(cc.Guessed ? " (guessed)" : "")} cm 0x{cc.Cm:X2} int {cc.SizeInt} bool {cc.SizeBool} enum {cc.SizeEnum} align {cc.DefaultAlign} short {cc.SizeShort} long {cc.SizeLong} llong {cc.SizeLongLong} ldbl {cc.SizeLongDouble}");
     }
 
     private static void PrintSegments(IdbFile idb, TextWriter output)

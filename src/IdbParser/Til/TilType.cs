@@ -139,6 +139,26 @@ public sealed class PointerType(TilType target) : TilType
     /// <summary>__shifted(Parent, Delta).</summary>
     public TilType? ShiftedParent { get; init; }
     public uint ShiftedDelta { get; init; }
+
+    /// <summary>For an argument declared as an array: the typedef name it had ("__org_typedef").</summary>
+    public string? OriginalTypedef { get; init; }
+
+    /// <summary>For an argument declared as an array: its element count, 0 for "[]" ("__org_arrdim").</summary>
+    public uint? OriginalArrayCount { get; init; }
+
+    public PointerType WithModifiers(bool isConst, bool isVolatile) => new(Target)
+    {
+        Width = Width,
+        Modifier = Modifier,
+        Closure = Closure,
+        ExplicitSize = ExplicitSize,
+        ShiftedParent = ShiftedParent,
+        ShiftedDelta = ShiftedDelta,
+        OriginalTypedef = OriginalTypedef,
+        OriginalArrayCount = OriginalArrayCount,
+        IsConst = IsConst || isConst,
+        IsVolatile = IsVolatile || isVolatile,
+    };
 }
 
 public sealed class ArrayType(TilType element, uint count) : TilType
@@ -158,6 +178,8 @@ public sealed class FunctionArg(string? name, TilType type)
     public TilType Type { get; } = type;
     public string? Comment { get; init; }
     public ArgLocation? Location { get; init; }
+
+    public const uint ArrayFlag = 0x8;
 
     /// <summary>funcarg flags: 1 hidden, 2 return pointer, 4 struct pointer, 8 array pointer, 0x10 unused.</summary>
     public uint Flags { get; init; }

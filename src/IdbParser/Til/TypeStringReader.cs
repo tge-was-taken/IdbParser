@@ -1,8 +1,23 @@
 namespace IdbParser.Til;
 
 /// <summary>Type attributes from a TAH (0xFE) or SDACL block: low bits plus optional key/value pairs.</summary>
-public readonly record struct TypeAttributes(uint Bits, int ExtraCount)
+/// <summary>An extended type attribute: key and raw value bytes.</summary>
+public readonly record struct TypeAttribute(string Key, byte[] Value);
+
+public readonly record struct TypeAttributes(uint Bits, TypeAttribute[]? Extras = null)
 {
+    public int ExtraCount => Extras?.Length ?? 0;
+
+    public byte[]? GetExtra(string key)
+    {
+        foreach (var extra in Extras ?? [])
+        {
+            if (extra.Key == key)
+                return extra.Value;
+        }
+        return null;
+    }
+
     public const uint AlignMask = 0x000F;
     public const uint HasExtra = 0x0010;
 
@@ -142,14 +157,15 @@ public ref struct TypeStringReader(ReadOnlySpan<byte> data)
             }
         }
         if ((bits & TypeAttributes.HasExtra) == 0)
-            return new TypeAttributes(bits, 0);
+            return new TypeAttributes(bits);
         int count = ReadDt();
+        var extras = new TypeAttribute[count];
         for (int i = 0; i < count; i++)
         {
-            ReadPString();
-            ReadPString();
+            string key = System.Text.Encoding.UTF8.GetString(ReadPString());
+            extras[i] = new TypeAttribute(key, ReadPString().ToArray());
         }
-        return new TypeAttributes(bits & ~TypeAttributes.HasExtra, count);
+        return new TypeAttributes(bits & ~TypeAttributes.HasExtra, extras);
     }
 
     private static void ThrowEnd() => throw new InvalidDataException("type string ends early");

@@ -14,6 +14,8 @@ public sealed unsafe class TilFile : IDisposable
     private readonly List<TilFile> bases = [];
     private readonly (uint Source, uint Target)[] aliases;
     private TilType?[]? decoded;
+    private int pointerSize;
+    private CompilerId compiler;
     private Dictionary<ulong, int>? byOrdinal;
 
     private TilFile(byte* data, long length, MappedFile? file)
@@ -24,6 +26,7 @@ public sealed unsafe class TilFile : IDisposable
         var span = new ReadOnlySpan<byte>(data, (int)length);
         Header = TilHeader.Read(span);
         PointerSize = Header.PointerSize;
+        Compiler = Header.Compiler;
         int pos = Header.Length;
         bool wide = Header.Format >= 0x12;
         bool zip = (Header.Flags & TilFlags.Zip) != 0;
@@ -47,10 +50,34 @@ public sealed unsafe class TilFile : IDisposable
     public TilBucket Macros { get; }
 
     /// <summary>
-    /// Near pointer size in bytes. Starts from the header cm byte; a database sets it from its own
-    /// bitness, which IDA uses for local types.
+    /// Near pointer size in bytes, also used by the bases. Starts from the header cm byte; IDA
+    /// sizes pointers by the compiler settings of the database that loads the TIL, so callers set it from those.
     /// </summary>
-    public int PointerSize { get; set; }
+    public int PointerSize
+    {
+        get => pointerSize;
+        set
+        {
+            pointerSize = value;
+            foreach (var baseTil in bases)
+                baseTil.PointerSize = value;
+        }
+    }
+
+    /// <summary>
+    /// Compiler used for layout and printing, also by the bases. Starts from the header; like
+    /// <see cref="PointerSize"/>, IDA takes it from the database that loads the TIL.
+    /// </summary>
+    public CompilerId Compiler
+    {
+        get => compiler;
+        set
+        {
+            compiler = value;
+            foreach (var baseTil in bases)
+                baseTil.Compiler = value;
+        }
+    }
 
     /// <summary>First unused ordinal, or 0 when the TIL has no ordinals.</summary>
     public uint NextOrdinal { get; }
@@ -97,6 +124,8 @@ public sealed unsafe class TilFile : IDisposable
                 continue;
             }
             var baseTil = Open(path);
+            baseTil.PointerSize = PointerSize;
+            baseTil.Compiler = Compiler;
             missing.AddRange(baseTil.LoadBases(folders));
             bases.Add(baseTil);
         }

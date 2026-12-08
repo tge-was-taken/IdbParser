@@ -15,10 +15,19 @@ public sealed class TypePrinter(TilFile til)
         if (type is ReferenceType reference)
         {
             if (expandReference && til.TryResolve(reference, out var owner, out int index))
-                return new TypePrinter(owner).PrintDeclaration(name, owner.GetType(index));
+            {
+                // const on a typedef of a pointer makes the pointer const.
+                var target = owner.GetType(index);
+                if (target is PointerType pointer && (reference.IsConst || reference.IsVolatile))
+                    return new TypePrinter(owner).PrintDeclaration(name, pointer.WithModifiers(reference.IsConst, reference.IsVolatile));
+                return GetModifiers(reference) + new TypePrinter(owner).PrintDeclaration(name, target);
+            }
+            // IDA prints a named typedef without the modifiers of its target.
             return Join(GetReferenceName(reference), name) + ";";
         }
         var sb = new StringBuilder();
+        if (type is FunctionType { Attributes: var attributes } && (attributes & FunctionAttributes.Static) != 0)
+            sb.Append("static ");
         AppendType(sb, type, name, definition: true);
         sb.Append(';');
         return sb.ToString();
@@ -32,7 +41,8 @@ public sealed class TypePrinter(TilFile til)
         return sb.ToString();
     }
 
-    private static string Join(string type, string declarator) => declarator.Length == 0 ? type : type + " " + declarator;
+    private static string Join(string type, string declarator) =>
+        declarator.Length == 0 ? type : declarator[0] == '[' ? type + declarator : type + " " + declarator;
 
     private static string GetModifiers(TilType type) => (type.IsConst, type.IsVolatile) switch
     {
@@ -122,6 +132,26 @@ public sealed class TypePrinter(TilFile til)
         return sb.ToString();
     }
 
+    // An argument declared as an array is stored as a pointer; IDA prints the original declaration.
+    private void AppendArg(StringBuilder sb, FunctionArg arg)
+    {
+        string name = arg.Name ?? "";
+        if (arg.Type is PointerType pointer && (arg.Flags & FunctionArg.ArrayFlag) != 0)
+        {
+            if (pointer.OriginalTypedef is { } typedefName)
+            {
+                sb.Append(GetModifiers(pointer)).Append(Join(typedefName, name));
+                return;
+            }
+            if (pointer.OriginalArrayCount is uint count)
+            {
+                AppendType(sb, new ArrayType(pointer.Target, count), name, false);
+                return;
+            }
+        }
+        AppendType(sb, arg.Type, name, false);
+    }
+
     private void AppendFunction(StringBuilder sb, FunctionType function, string declarator, bool definition)
     {
         var head = new StringBuilder();
@@ -140,7 +170,7 @@ public sealed class TypePrinter(TilFile til)
         {
             if (i > 0)
                 args.Append(", ");
-            AppendType(args, function.Args[i].Type, function.Args[i].Name ?? "", false);
+            AppendArg(args, function.Args[i]);
         }
         if (function.HasEllipsis)
             args.Append(function.Args.Length > 0 ? ", ..." : "...");
@@ -157,9 +187,9 @@ public sealed class TypePrinter(TilFile til)
             sb.Append(" __cppobj");
         if (udt.Alignment > 0)
         {
-            sb.Append(til.Header.Compiler == CompilerId.Gnu ? " __attribute__((aligned(" : " __declspec(align(")
+            sb.Append(til.Compiler == CompilerId.Gnu ? " __attribute__((aligned(" : " __declspec(align(")
                 .Append(udt.Alignment.ToString(CultureInfo.InvariantCulture))
-                .Append(til.Header.Compiler == CompilerId.Gnu ? ")))" : "))");
+                .Append(til.Compiler == CompilerId.Gnu ? ")))" : "))");
         }
         int first = 0;
         while (first < udt.Members.Length && udt.Members[first].IsBaseClass)
@@ -271,7 +301,8 @@ public sealed class TypePrinter(TilFile til)
         sb.Append(" {");
         foreach (var member in e.Members)
         {
-            sb.Append(member.Name).Append(" = ").Append(FormatEnumValue(e, member.Value, size)).Append(',');
+            // IDA marks the values of 8-byte enums with an LL suffix.
+            sb.Append(member.Name).Append(" = ").Append(FormatEnumValue(e, member.Value, size)).Append(size == 8 ? "LL," : ",");
         }
         sb.Append('}');
     }

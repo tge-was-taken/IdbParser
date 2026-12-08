@@ -119,7 +119,8 @@ internal ref struct TypeDecoder
             else
                 explicitSize = next;
         }
-        uint attrs = reader.ReadTah().Bits;
+        var tah = reader.ReadTah();
+        uint attrs = tah.Bits;
         var target = ReadType();
         TilType? parent = null;
         uint delta = 0;
@@ -136,6 +137,8 @@ internal ref struct TypeDecoder
             Modifier = (PointerModifier)(attrs >> 5 & 3),
             ShiftedParent = parent,
             ShiftedDelta = delta,
+            OriginalTypedef = tah.GetExtra("__org_typedef") is { } typedefName ? Encoding.UTF8.GetString(typedefName) : null,
+            OriginalArrayCount = tah.GetExtra("__org_arrdim") is { } dim ? DecodeAttributeNumber(dim) : null,
             IsConst = isConst,
             IsVolatile = isVolatile,
         };
@@ -204,6 +207,7 @@ internal ref struct TypeDecoder
             for (int i = 0; i < count; i++)
             {
                 uint argFlags = 0;
+                // Argument flags (0xFF + de) precede the argument they belong to.
                 if (reader.Peek() == TypeStringReader.FahByte)
                 {
                     reader.ReadByte();
@@ -213,11 +217,6 @@ internal ref struct TypeDecoder
                 string? comment = NextComment();
                 var type = ReadType();
                 ArgLocation? location = special ? ReadArgLocation() : null;
-                if (reader.Peek() == TypeStringReader.FahByte)
-                {
-                    reader.ReadByte();
-                    argFlags |= reader.ReadDe();
-                }
                 args[i] = new FunctionArg(name, type) { Comment = comment, Location = location, Flags = argFlags };
             }
         }
@@ -384,7 +383,7 @@ internal ref struct TypeDecoder
             ulong value = 0;
             for (uint i = 0; i < count; i++)
             {
-                value += ReadDelta(wide);
+                value = AddDelta(value, ReadDelta(wide));
                 members.Add(new EnumMember(NextName(), value & mask) { Comment = NextComment() });
             }
         }
@@ -398,7 +397,7 @@ internal ref struct TypeDecoder
                 ulong value = 0;
                 for (int i = 1; i < groupSize; i++)
                 {
-                    value += ReadDelta(wide);
+                    value = AddDelta(value, ReadDelta(wide));
                     members.Add(new EnumMember(NextName(), value & mask) { Comment = NextComment(), Mask = groupMask });
                 }
             }
@@ -414,13 +413,39 @@ internal ref struct TypeDecoder
         };
     }
 
-    // 64-bit enums store the low and high 32 bits as two de values, each accumulated separately.
+    // A number in an extended attribute value: a 0xAC byte, then a dd with each zero byte written
+    // as 0xAC (type strings cannot hold zero bytes).
+    private static uint? DecodeAttributeNumber(byte[] value)
+    {
+        if (value.Length < 2 || value[0] != 0xAC)
+            return null;
+        var bytes = value[1..];
+        for (int i = 0; i < bytes.Length; i++)
+        {
+            if (bytes[i] == 0xAC)
+                bytes[i] = 0;
+        }
+        try
+        {
+            return new PackedReader(bytes).ReadDd();
+        }
+        catch (InvalidDataException)
+        {
+            return null;
+        }
+    }
+
+    // 64-bit enums store the low and high 32 bits as two de values.
     private ulong ReadDelta(bool wide)
     {
         uint low = reader.ReadDe();
         uint high = wide ? reader.ReadDe() : 0;
         return (ulong)high << 32 | low;
     }
+
+    // The low and high halves accumulate separately: a carry out of the low half is dropped.
+    private static ulong AddDelta(ulong value, ulong delta) =>
+        (ulong)((uint)(value >> 32) + (uint)(delta >> 32)) << 32 | (uint)((uint)value + (uint)delta);
 
     private ReferenceType ReadTypedef(bool isConst, bool isVolatile)
     {

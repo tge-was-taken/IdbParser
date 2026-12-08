@@ -60,9 +60,12 @@ public sealed class TilHeader
     public CallingConvention DefaultCallingConvention => (CallingConvention)(Cm >> 4);
 
     /// <summary>Near pointer size from the cm byte, or 0 when unknown.</summary>
-    public int PointerSize => (Cm & 3) switch
+    public int PointerSize => GetPointerSize(Cm, SizeInt);
+
+    /// <summary>Near pointer size for a cm byte (TIL header or idainfo) and int size, or 0 when unknown.</summary>
+    public static int GetPointerSize(byte cm, int sizeInt) => (cm & 3) switch
     {
-        1 => SizeInt <= 2 ? 1 : 8,
+        1 => sizeInt <= 2 ? 1 : 8,
         2 => 2,
         3 => 4,
         _ => 0,

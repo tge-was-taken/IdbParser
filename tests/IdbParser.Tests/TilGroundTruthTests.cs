@@ -41,6 +41,7 @@ public partial class TilGroundTruthTests
 
     [Test]
     [Arguments("3dpinball", "3dpinball-ps2.elf.til")]
+    [Arguments("3dpinball-x64host", "3dpinball-ps2.elf.til")]
     [Arguments("gnulnx_x64", "pc/gnulnx_x64.til")]
     [Arguments("ntapi64_win10", "pc/ntapi64_win10.til")]
     [Explicit]
@@ -55,6 +56,13 @@ public partial class TilGroundTruthTests
 
         using var til = TilFile.Open(path);
         til.LoadBases([IdaTilFolder]);
+        // IDA sizes and prints a loaded TIL with the compiler settings of the host database.
+        using (var info = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(folder, "til.json"))))
+        {
+            var root = info.RootElement;
+            til.Compiler = (CompilerId)(root.GetProperty("host_cc_id").GetByte() & 0x7F);
+            til.PointerSize = TilHeader.GetPointerSize(root.GetProperty("host_cc_cm").GetByte(), til.Header.SizeInt);
+        }
         var diff = new Diff();
         using (var types = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(folder, "types.json"))))
             CompareTypes(til, types.RootElement, byOrdinal: false, diff);

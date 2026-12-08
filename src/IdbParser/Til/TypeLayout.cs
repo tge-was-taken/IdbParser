@@ -102,7 +102,7 @@ public static class TypeLayout
     {
         var header = til.Header;
         int pack = udt.Pack != 0 ? udt.Pack : header.DefaultAlign;
-        bool gnu = header.Compiler == CompilerId.Gnu;
+        bool gnu = til.Compiler == CompilerId.Gnu;
         var offsets = new long[udt.Members.Length];
         long bit = 0;
         long end = 0;

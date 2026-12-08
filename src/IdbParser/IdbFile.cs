@@ -135,8 +135,16 @@ public sealed unsafe class IdbFile : IDisposable
             if (localTypes is null && GetSection(SectionKind.Til) is { Length: > 0 } section)
             {
                 var til = TilFile.Read(section);
-                if (Info.AppBitness is 16 or 32 or 64)
+                // Spec: TIL, sizes and compiler of local types.
+                if (Info.Compiler is { } cc && TilHeader.GetPointerSize(cc.Cm, cc.SizeInt) is > 0 and int size)
+                {
+                    til.PointerSize = size;
+                    til.Compiler = cc.Id;
+                }
+                else if (Info.AppBitness is 16 or 32 or 64)
+                {
                     til.PointerSize = Info.AppBitness / 8;
+                }
                 Interlocked.CompareExchange(ref localTypes, til, null);
             }
             return localTypes;
