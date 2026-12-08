@@ -67,6 +67,20 @@ public class BTreeTests
         await Assert.That(failure).IsNull();
     }
 
+    // Probes next to stored keys (shorter, next byte up, 0xFF appended) land on the lower bound found by
+    // binary search over the sorted key list, for lookups and for forward seeks from the previous probe.
+    [Test]
+    [Arguments(Samples.CtData, 1)]
+    [Arguments("np_u.exe.i64", 3)]
+    [Arguments("kernel32-v5.0.idb", 1)]
+    [Arguments("default.exe.idb", 97)]
+    public async Task SeekProbesMatchSortedKeys(string name, int stride)
+    {
+        using var idb = IdbFile.Open(Samples.Get(name));
+        string? failure = CheckProbes(idb.Id0, stride);
+        await Assert.That(failure).IsNull();
+    }
+
     [Test]
     public async Task SeekOutsideKeyRange()
     {
@@ -212,6 +226,39 @@ public class BTreeTests
                 return $"{at}: MoveNext after Seek";
             if (next is not null && !Expect(cursor, cursor.MovePrev(), key))
                 return $"{at}: MovePrev back";
+        }
+        return null;
+    }
+
+    private static string? CheckProbes(BTree tree, int stride)
+    {
+        var keys = AllKeys(tree);
+        var comparer = Comparer<byte[]>.Create((a, b) => a.AsSpan().SequenceCompareTo(b));
+        var cursor = tree.CreateCursor();
+        var forward = tree.CreateCursor();
+        for (int i = 0; i < keys.Count; i += stride)
+        {
+            byte[] key = keys[i];
+            List<byte[]> probes = [key, [.. key, 0xFF]];
+            if (key.Length > 0)
+                probes.Add(key[..^1]);
+            if (key.Length > 0 && key[^1] < 0xFF)
+                probes.Add([.. key[..^1], (byte)(key[^1] + 1)]);
+            foreach (byte[] probe in probes)
+            {
+                int index = keys.BinarySearch(probe, comparer);
+                bool exact = index >= 0;
+                if (index < 0)
+                    index = ~index;
+                byte[]? expected = index < keys.Count ? keys[index] : null;
+                string at = $"probe {Convert.ToHexString(probe)}";
+                if (tree.TryGetValue(probe, out _) != exact)
+                    return $"{at}: TryGetValue";
+                if (!Expect(cursor, cursor.Seek(probe), expected))
+                    return $"{at}: Seek";
+                if (probe.AsSpan().SequenceCompareTo(key) >= 0 && !Expect(forward, forward.SeekForward(probe), expected))
+                    return $"{at}: SeekForward";
+            }
         }
         return null;
     }

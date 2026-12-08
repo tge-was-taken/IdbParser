@@ -288,7 +288,7 @@ public ref struct NodeIdEnumerator
         int word = store.WordSize;
         Span<byte> key = stackalloc byte[9];
         int length = NetnodeKey.WriteNode(key, next, word);
-        if (!cursor.Seek(key[..length]))
+        if (!cursor.SeekForward(key[..length]))
             return Finish();
         var found = cursor.Key;
         if (found.Length < 1 + word || found[0] != NetnodeKey.NodePrefix)

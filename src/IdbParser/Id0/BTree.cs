@@ -137,7 +137,6 @@ public sealed unsafe class BTree
         if (pageNumber == 0)
             return false;
 
-        Span<byte> keyBuffer = stackalloc byte[MaxKeyLength];
         for (int depth = 0; depth < MaxDepth; depth++)
         {
             var page = GetPage(pageNumber);
@@ -162,23 +161,46 @@ public sealed unsafe class BTree
                 continue;
             }
 
-            int keyLength = 0;
-            for (int i = 0; i < page.Count; i++)
-            {
-                keyLength = ApplyLeafEntry(page, i, keyBuffer, keyLength, out int valueStart, out int valueLength);
-                int cmp = keyBuffer[..keyLength].SequenceCompareTo(key);
-                if (cmp == 0)
-                {
-                    value = page.Data.Slice(valueStart, valueLength);
-                    return true;
-                }
-                if (cmp > 0)
-                    return false;
-            }
-            return false;
+            int entry = FindInLeaf(page, 0, key, 0, out _, out bool exact);
+            if (exact)
+                value = page.GetValue(entry);
+            return exact;
         }
         Page.ThrowCorrupt(pageNumber, "tree deeper than the depth limit");
         return false;
+    }
+
+    /// <summary>
+    /// First leaf entry at or after <paramref name="entry"/> whose key is &gt;= <paramref name="key"/>, or the
+    /// entry count. <paramref name="match"/> is the common prefix length of <paramref name="key"/> and the key
+    /// before <paramref name="entry"/>, which must be smaller. Only stored suffixes are compared: an entry whose
+    /// indent is longer than the match shares the previous key's smaller byte at that position, so it is skipped.
+    /// The found key is <paramref name="key"/>[..<paramref name="indent"/>] followed by its stored suffix.
+    /// </summary>
+    internal static int FindInLeaf(in Page page, int entry, scoped ReadOnlySpan<byte> key, int match, out int indent, out bool exact)
+    {
+        exact = false;
+        var data = page.Data;
+        for (; entry < page.Count; entry++)
+        {
+            indent = page.GetIndent(entry);
+            if (indent > match)
+                continue;
+            page.GetRecord(entry, out int keyStart, out int suffixLength, out _, out _);
+            var suffix = data.Slice(keyStart, suffixLength);
+            var rest = key[indent..];
+            int common = suffix.CommonPrefixLength(rest);
+            if (common == rest.Length)
+            {
+                exact = common == suffix.Length;
+                return entry;
+            }
+            if (common < suffix.Length && suffix[common] > rest[common])
+                return entry;
+            match = indent + common;
+        }
+        indent = 0;
+        return entry;
     }
 
     /// <summary>Rebuilds the key of leaf entry <paramref name="entry"/> in <paramref name="keyBuffer"/>, which holds the previous key.</summary>

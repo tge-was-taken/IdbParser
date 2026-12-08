@@ -374,22 +374,41 @@ public sealed unsafe class BTreeCursor
             if (page.Count == 0)
                 return EmptyLeaf(page);
             atLeaf = true;
-            keyLength = 0;
-            for (int i = 0; i < page.Count; i++)
-            {
-                SetLeafEntry(page, i, keyLength);
-                positions[d] = i;
-                int cmp = keyBuffer.AsSpan(0, keyLength).SequenceCompareTo(key);
-                if (cmp >= 0)
-                {
-                    exact = cmp == 0;
-                    return true;
-                }
-            }
-            return AscendForward();
+            int found = BTree.FindInLeaf(page, 0, key, 0, out int indent, out exact);
+            return found < page.Count ? SetFoundLeafEntry(page, found, key, indent) : AscendForward();
         }
         Page.ThrowCorrupt(pageNumber, "tree deeper than the depth limit");
         return false;
+    }
+
+    // Positions on leaf entry `entry`, whose key starts with key[..indent].
+    private bool SetFoundLeafEntry(in Page page, int entry, ReadOnlySpan<byte> key, int indent)
+    {
+        positions[depth] = entry;
+        key[..indent].CopyTo(keyBuffer);
+        SetLeafEntry(page, entry, indent);
+        return true;
+    }
+
+    /// <summary>
+    /// Seeks to the first key &gt;= <paramref name="key"/>, scanning on from the current leaf entry when the
+    /// key is ahead of it on the same page. Cheaper than <see cref="Seek"/> for ascending targets.
+    /// </summary>
+    internal bool SeekForward(ReadOnlySpan<byte> key)
+    {
+        if (tree.Overlay is null && depth >= 0 && atLeaf)
+        {
+            var current = keyBuffer.AsSpan(0, keyLength);
+            int match = current.CommonPrefixLength(key);
+            if (match < key.Length && (match == keyLength || current[match] < key[match]))
+            {
+                var page = tree.GetPage(pages[depth]);
+                int found = BTree.FindInLeaf(page, positions[depth] + 1, key, match, out int indent, out _);
+                if (found < page.Count)
+                    return SetFoundLeafEntry(page, found, key, indent);
+            }
+        }
+        return Seek(key);
     }
 
     private bool DescendLeftmost(uint pageNumber, int d)
