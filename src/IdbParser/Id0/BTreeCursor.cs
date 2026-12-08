@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace IdbParser.Id0;
 
 /// <summary>
@@ -544,11 +546,15 @@ public sealed unsafe class BTreeCursor
         currentPage = tree.GetPagePointer(page.Number);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void ThrowIfInvalid()
     {
         if (depth < 0)
-            throw new InvalidOperationException("cursor is not on a record");
+            ThrowNotOnRecord();
     }
+
+    [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+    private static void ThrowNotOnRecord() => throw new InvalidOperationException("cursor is not on a record");
 
     // The overlay entry at Position is the next candidate in the direction of travel. When the
     // overlay and the stored tree hold the same key, the overlay entry wins.

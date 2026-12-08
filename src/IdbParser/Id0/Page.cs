@@ -97,6 +97,7 @@ internal readonly ref struct Page
         return format.WidePageNumbers ? BinaryPrimitives.ReadUInt32LittleEndian(data[p..]) : BinaryPrimitives.ReadUInt16LittleEndian(data[p..]);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int GetIndent(int entry)
     {
         int p = format.EntriesOffset + entry * format.LeafEntrySize;

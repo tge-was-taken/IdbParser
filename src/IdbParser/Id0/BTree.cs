@@ -237,6 +237,7 @@ public sealed unsafe class BTree
     }
 
     /// <summary>Rebuilds the key of leaf entry <paramref name="entry"/> in <paramref name="keyBuffer"/>, which holds the previous key.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static int ApplyLeafEntry(in Page page, int entry, Span<byte> keyBuffer, int previousLength, out int valueStart, out int valueLength)
     {
         int indent = page.GetIndent(entry);
