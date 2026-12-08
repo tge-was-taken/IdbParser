@@ -180,6 +180,11 @@ internal static class ApiDump
             options.Cancel.ThrowIfCancellationRequested();
             output.WriteLine($"id2 {e.Start:X} len 0x{e.Length:X} 0x{e.Flags:X8} {Describe(e.Flags)}");
         }
+        foreach (var item in flags.EnumerateItems())
+        {
+            options.Cancel.ThrowIfCancellationRequested();
+            output.WriteLine($"item {item.Start:X}-{item.End:X} next {item.Next:X} 0x{item.Flags:X8} {Describe(item.Flags)}");
+        }
     }
 
     private static void PrintEntryPoints(IdbFile idb, TextWriter output, long limit, CancellationToken cancel)

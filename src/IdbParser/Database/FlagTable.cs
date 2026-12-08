@@ -221,7 +221,7 @@ public sealed class FlagTable
     }
 
     /// <summary>Length in bytes of the value of one data item type; 1 when the type has no fixed size.</summary>
-    public static ulong ByteSize(uint flags) => (flags & ByteFlags.DataTypeMask) >> 28 switch
+    public static ulong ByteSize(uint flags) => ((flags & ByteFlags.DataTypeMask) >> 28) switch
     {
         1 => 2,
         2 => 4,
