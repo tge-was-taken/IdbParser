@@ -45,8 +45,9 @@ internal sealed class CountingWriter(IBufferWriter<byte> output, Crc32? crc = nu
 }
 
 /// <summary>
-/// Compresses what is written to it into <c>output</c> in chunks, as one zlib stream or one zstd
-/// frame.
+/// Compresses what is written to it into <c>output</c> as one zlib stream or one zstd frame. The
+/// encoder always gets fixed input chunks and a fixed output buffer, so the compressed bytes depend
+/// only on the input, not on how callers or <c>output</c> size their spans.
 /// </summary>
 internal sealed class CompressingWriter : IBufferWriter<byte>, IDisposable
 {
@@ -56,6 +57,7 @@ internal sealed class CompressingWriter : IBufferWriter<byte>, IDisposable
     private readonly IStreamEncoder encoder;
     private readonly IBufferWriter<byte> output;
     private byte[] buffer = ArrayPool<byte>.Shared.Rent(ChunkSize);
+    private byte[] compressed = ArrayPool<byte>.Shared.Rent(OutputChunk);
     private int used;
 
     public CompressingWriter(IStreamEncoder encoder, IBufferWriter<byte> output)
@@ -74,13 +76,16 @@ internal sealed class CompressingWriter : IBufferWriter<byte>, IDisposable
 
     public Span<byte> GetSpan(int sizeHint = 0)
     {
-        if (buffer.Length - used < Math.Max(sizeHint, 1))
+        int needed = Math.Max(sizeHint, 1);
+        if (buffer.Length - used < needed)
         {
-            CompressPending();
-            if (sizeHint > buffer.Length)
+            CompressFullChunks();
+            if (buffer.Length - used < needed)
             {
+                var larger = ArrayPool<byte>.Shared.Rent(used + needed);
+                buffer.AsSpan(0, used).CopyTo(larger);
                 ArrayPool<byte>.Shared.Return(buffer);
-                buffer = ArrayPool<byte>.Shared.Rent(sizeHint);
+                buffer = larger;
             }
         }
         return buffer.AsSpan(used);
@@ -96,12 +101,17 @@ internal sealed class CompressingWriter : IBufferWriter<byte>, IDisposable
     {
         used += count;
         Written += count;
+        if (used >= ChunkSize)
+            CompressFullChunks();
     }
 
     /// <summary>Compresses the rest and ends the stream.</summary>
     public void Finish()
     {
-        CompressPending();
+        CompressFullChunks();
+        if (used > 0)
+            Run(buffer.AsSpan(0, used), isFinalBlock: false);
+        used = 0;
         Run([], isFinalBlock: true);
     }
 
@@ -110,23 +120,33 @@ internal sealed class CompressingWriter : IBufferWriter<byte>, IDisposable
         encoder.Dispose();
         if (buffer.Length > 0)
             ArrayPool<byte>.Shared.Return(buffer);
+        if (compressed.Length > 0)
+            ArrayPool<byte>.Shared.Return(compressed);
         buffer = [];
+        compressed = [];
     }
 
-    private void CompressPending()
+    private void CompressFullChunks()
     {
-        if (used > 0)
-            Run(buffer.AsSpan(0, used), isFinalBlock: false);
-        used = 0;
+        int start = 0;
+        while (used - start >= ChunkSize)
+        {
+            Run(buffer.AsSpan(start, ChunkSize), isFinalBlock: false);
+            start += ChunkSize;
+        }
+        if (start == 0)
+            return;
+        buffer.AsSpan(start, used - start).CopyTo(buffer);
+        used -= start;
     }
 
     private void Run(ReadOnlySpan<byte> source, bool isFinalBlock)
     {
+        var destination = compressed.AsSpan(0, OutputChunk);
         while (true)
         {
-            var destination = output.GetSpan(OutputChunk);
             var status = encoder.Compress(source, destination, out int consumed, out int written, isFinalBlock);
-            output.Advance(written);
+            output.Write(destination[..written]);
             source = source[consumed..];
             switch (status)
             {
