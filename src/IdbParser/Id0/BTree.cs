@@ -28,13 +28,19 @@ public sealed unsafe class BTree
 
     internal const int MaxDepth = 32;
 
+    // Linux maps up to 64 KiB of cached file pages around each page fault, so a page read from a
+    // scattered position can add that much to the resident set.
+    private const int FaultAroundBytes = 64 << 10;
+
     private readonly Section section;
     private readonly PageFormat format;
     private readonly long sectionPages;
+    private readonly long pageReleaseLimit;
+    private long pagesSinceRelease;
     private BTreeCursor? cachedCursor;
     private Id0Overlay? overlay;
 
-    internal BTree(Section section)
+    internal BTree(Section section, long pageReleaseInterval = 0)
     {
         this.section = section;
         var head = section.GetSpan(0, (int)Math.Min(section.Length, 0x40));
@@ -69,6 +75,7 @@ public sealed unsafe class BTree
             throw new InvalidDataException($"ID0 page size {PageSize} is too small");
         format = PageFormat.Get(Version);
         sectionPages = section.Length / PageSize;
+        pageReleaseLimit = pageReleaseInterval > 0 ? Math.Max(pageReleaseInterval / Math.Max(PageSize, FaultAroundBytes), 1) : long.MaxValue;
         if (RootPage != 0 && RootPage >= sectionPages)
             throw new InvalidDataException("ID0 root page outside the section");
     }
@@ -100,6 +107,18 @@ public sealed unsafe class BTree
         if (number == 0 || number >= sectionPages)
             Page.ThrowCorrupt(number, "page number outside the section");
         return new Page(new ReadOnlySpan<byte>(section.Pointer + (long)number * PageSize, PageSize), format, number);
+    }
+
+    /// <summary><see cref="GetPage"/> for a page the caller moves to; counts it toward the next release of mapped pages.</summary>
+    internal Page EnterPage(uint number)
+    {
+        // Racy increments under concurrent readers only shift when the release happens.
+        if (++pagesSinceRelease >= pageReleaseLimit)
+        {
+            pagesSinceRelease = 0;
+            section.ReleaseMappedPages();
+        }
+        return GetPage(number);
     }
 
     internal byte* GetPagePointer(uint number) => section.Pointer + (long)number * PageSize;
@@ -139,7 +158,7 @@ public sealed unsafe class BTree
 
         for (int depth = 0; depth < MaxDepth; depth++)
         {
-            var page = GetPage(pageNumber);
+            var page = EnterPage(pageNumber);
             if (!page.IsLeaf)
             {
                 int lo = 0, hi = page.Count;
@@ -272,7 +291,7 @@ public sealed unsafe class BTree
                 cancellationToken.ThrowIfCancellationRequested();
                 reporter.Report(visited);
             }
-            var page = GetPage(item.Page);
+            var page = EnterPage(item.Page);
             if (page.IsLeaf)
             {
                 leafPages++;

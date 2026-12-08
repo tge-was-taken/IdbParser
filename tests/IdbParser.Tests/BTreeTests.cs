@@ -81,6 +81,23 @@ public class BTreeTests
         await Assert.That(failure).IsNull();
     }
 
+    // Released pages are mapped again on access: records and spans taken before a release stay readable.
+    [Test]
+    [Arguments(Samples.CtData)]
+    [Arguments("np_u.exe.i64")]
+    [Arguments(Samples.NotepadZstd)]
+    public async Task ReleasingPagesKeepsRecords(string name)
+    {
+        using var normal = IdbFile.Open(Samples.Get(name));
+        using var releasing = IdbFile.Open(Samples.Get(name), new IdbOpenOptions { PageReleaseInterval = 1 });
+        bool spanKept = ReadAcrossRelease(releasing.Id0);
+        var expected = RecordHashes(normal.Id0, backward: false);
+        var actual = RecordHashes(releasing.Id0, backward: false);
+        await Assert.That(actual.SequenceEqual(expected)).IsTrue();
+        await Assert.That(spanKept).IsTrue();
+        await Assert.That(CheckProbes(releasing.Id0, 7)).IsNull();
+    }
+
     [Test]
     public async Task SeekOutsideKeyRange()
     {
@@ -228,6 +245,18 @@ public class BTreeTests
                 return $"{at}: MovePrev back";
         }
         return null;
+    }
+
+    private static bool ReadAcrossRelease(BTree tree)
+    {
+        var records = tree.EnumerateAll();
+        records.MoveNext();
+        var value = records.Current.Value;
+        byte[] copy = value.ToArray();
+        while (records.MoveNext())
+        {
+        }
+        return value.SequenceEqual(copy);
     }
 
     private static string? CheckProbes(BTree tree, int stride)

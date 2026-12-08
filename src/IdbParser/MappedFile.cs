@@ -1,10 +1,13 @@
 using System.IO.MemoryMappedFiles;
+using System.Runtime.InteropServices;
 
 namespace IdbParser;
 
 /// <summary>Read-only memory mapping of a whole file.</summary>
-internal sealed unsafe class MappedFile : IDisposable
+internal sealed unsafe partial class MappedFile : IDisposable
 {
+    private const int MadviseDontNeed = 4;
+
     private readonly MemoryMappedFile map;
     private readonly MemoryMappedViewAccessor view;
     private byte* pointer;
@@ -56,6 +59,23 @@ internal sealed unsafe class MappedFile : IDisposable
             throw;
         }
     }
+
+    /// <summary>
+    /// Drops the mapped pages from the resident set. The data stays readable: the next access maps it
+    /// again from the OS file cache. No effect on Windows.
+    /// </summary>
+    public void Release()
+    {
+        if (pointer is null || OperatingSystem.IsWindows())
+            return;
+        long pageSize = Environment.SystemPageSize;
+        long start = (long)pointer & -pageSize;
+        long end = ((long)pointer + Length + pageSize - 1) & -pageSize;
+        _ = madvise((void*)start, (nuint)(end - start), MadviseDontNeed);
+    }
+
+    [LibraryImport("libc")]
+    private static partial int madvise(void* address, nuint length, int advice);
 
     public void Dispose()
     {

@@ -10,6 +10,13 @@ public sealed record IdbOpenOptions
     /// </summary>
     public long InMemoryLimit { get; init; } = 32L << 20;
 
+    /// <summary>
+    /// After the B-tree has read this many bytes of pages, the pages of memory mapped sections are dropped
+    /// from the process's resident set. The OS keeps them in its file cache and maps them again on the next
+    /// access, so a scan of a large database stays small in RSS. 0 never drops them.
+    /// </summary>
+    public long PageReleaseInterval { get; init; } = 64L << 20;
+
     /// <summary>Folder for decompressed section files; null uses the system temp folder.</summary>
     public string? TempDirectory { get; init; }
 

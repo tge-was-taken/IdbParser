@@ -7,18 +7,23 @@ namespace IdbParser;
 public sealed unsafe class Section
 {
     private readonly byte* data;
+    private readonly MappedFile? mapping;
 
-    internal Section(SectionKind kind, byte* data, long length)
+    internal Section(SectionKind kind, byte* data, long length, MappedFile? mapping)
     {
         Kind = kind;
         this.data = data;
         Length = length;
+        this.mapping = mapping;
     }
 
     public SectionKind Kind { get; }
     public long Length { get; }
 
     internal byte* Pointer => data;
+
+    /// <summary>Drops the pages of the file mapping that holds this section from the resident set; no effect on native memory.</summary>
+    internal void ReleaseMappedPages() => mapping?.Release();
 
     public ReadOnlySpan<byte> GetSpan(long offset, int length)
     {

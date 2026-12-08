@@ -57,7 +57,7 @@ public ref struct PageEnumerator
         uint stored = BitConverter.IsLittleEndian ? number : BinaryPrimitives.ReverseEndianness(number);
         if (freePages.Contains(stored))
             return PageKind.Free;
-        return tree.GetPage(number).IsLeaf ? PageKind.Leaf : PageKind.Index;
+        return tree.EnterPage(number).IsLeaf ? PageKind.Leaf : PageKind.Index;
     }
 
     internal static ReadOnlySpan<uint> GetFreePageList(ReadOnlySpan<byte> directory)

@@ -118,6 +118,11 @@ public sealed unsafe partial class IdbFile : IDisposable
     public ReadOnlySpan<FileRegion> GetLayout() => GetOrCreate(ref layout, () => FileLayout.Build(Header, file.Pointer, file.Length));
 
     /// <summary>File bytes through the mapping, for example the bytes of a <see cref="FileRegion"/>.</summary>
+    internal long PageReleaseInterval => options.PageReleaseInterval;
+
+    /// <summary>Drops the pages of the input file mapping from the resident set; they stay readable.</summary>
+    internal void ReleaseMappedPages() => file.Release();
+
     public ReadOnlySpan<byte> GetFileBytes(long offset, int length)
     {
         if ((ulong)offset > (ulong)file.Length || (ulong)length > (ulong)(file.Length - offset))
@@ -242,7 +247,7 @@ public sealed unsafe partial class IdbFile : IDisposable
             if (id0 is not null)
                 return id0;
             var section = GetSection(SectionKind.Id0) ?? throw new InvalidDataException("database has no ID0 section");
-            var tree = new BTree(section);
+            var tree = new BTree(section, options.PageReleaseInterval);
             Interlocked.CompareExchange(ref id0, tree, null);
             return id0;
         }
@@ -410,7 +415,7 @@ public sealed unsafe partial class IdbFile : IDisposable
         {
             if (Header.StreamCompression == SectionCompression.None)
             {
-                Volatile.Write(ref sections[(int)kind], new Section(kind, file.Pointer + Header.StreamOffset + info.DataOffset, info.Length));
+                Volatile.Write(ref sections[(int)kind], new Section(kind, file.Pointer + Header.StreamOffset + info.DataOffset, info.Length, file));
                 return null;
             }
             while (!Header.GetSection((SectionKind)nextStreamSection).IsPresent)
@@ -425,7 +430,7 @@ public sealed unsafe partial class IdbFile : IDisposable
         switch (info.Compression)
         {
             case SectionCompression.None:
-                Volatile.Write(ref sections[(int)kind], new Section(kind, file.Pointer + info.DataOffset, info.Length));
+                Volatile.Write(ref sections[(int)kind], new Section(kind, file.Pointer + info.DataOffset, info.Length, file));
                 return null;
             case SectionCompression.Zlib:
                 return new SectionLoad(kind, new SectionWriter(kind, -1, options, asynchronous), new ZLibDecoder(), null,
@@ -438,7 +443,7 @@ public sealed unsafe partial class IdbFile : IDisposable
     private void EndLoad(SectionLoad load)
     {
         var owner = load.Writer.Complete(out byte* data);
-        var section = new Section(load.Kind, data, load.Writer.Length);
+        var section = new Section(load.Kind, data, load.Writer.Length, owner as MappedFile);
         load.Dispose();
         bool keep = sections[(int)load.Kind] is null;
         if (owner is not null)

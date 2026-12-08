@@ -397,7 +397,7 @@ public static class IdbWriter
         if (kind == SectionKind.Id0 && MustRebuildId0(input, options))
             return Id0Writer.GetRebuildSteps(input.Id0, output);
         if (!options.Reencode && !input.HasEdits(kind))
-            return CopySection(section, output);
+            return CopySection(input, section, output);
         return kind switch
         {
             SectionKind.Id0 => Id0Writer.GetSectionSteps(input.Id0, output),
@@ -406,7 +406,7 @@ public static class IdbWriter
             SectionKind.Til when section.Length > 0 => TilWriter.GetSectionSteps(input.LocalTypes!, output),
             SectionKind.Id2 when input.Flags.Id2Layout is not null && input.Flags.HasId2Edits => WriteId2Edits(input, output),
             SectionKind.Id2 when input.Flags.Id2Layout is not null => WriteId2(input, output),
-            _ => CopySection(section, output),
+            _ => CopySection(input, section, output),
         };
     }
 
@@ -505,12 +505,14 @@ public static class IdbWriter
         writer.Finish();
     }
 
-    private static IEnumerable<double> CopySection(Section section, IBufferWriter<byte> output)
+    private static IEnumerable<double> CopySection(IdbFile input, Section section, IBufferWriter<byte> output)
     {
         for (long done = 0; done < section.Length;)
         {
             int n = (int)Math.Min(CopyChunk, section.Length - done);
             BufferWriting.WriteBytes(output, section.GetSpan(done, n));
+            if (IsReleasePoint(input, done, done + n))
+                section.ReleaseMappedPages();
             done += n;
             yield return (double)done / section.Length;
         }
@@ -522,8 +524,17 @@ public static class IdbWriter
         {
             int n = (int)Math.Min(CopyChunk, length - done);
             BufferWriting.WriteBytes(output, input.GetFileBytes(offset + done, n));
+            if (IsReleasePoint(input, done, done + n))
+                input.ReleaseMappedPages();
             done += n;
             yield return (double)done / length;
         }
+    }
+
+    // True when copying from `before` to `after` crosses a multiple of the open option PageReleaseInterval.
+    private static bool IsReleasePoint(IdbFile input, long before, long after)
+    {
+        long interval = input.PageReleaseInterval;
+        return interval > 0 && before / interval != after / interval;
     }
 }

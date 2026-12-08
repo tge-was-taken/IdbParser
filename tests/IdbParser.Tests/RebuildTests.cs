@@ -23,7 +23,7 @@ public class RebuildTests
                 output.Flush();
             }
             mapped = MappedFile.Open(path);
-            Tree = new BTree(new Section(SectionKind.Id0, mapped.Pointer, mapped.Length));
+            Tree = new BTree(new Section(SectionKind.Id0, mapped.Pointer, mapped.Length, mapped));
         }
 
         public BTree Tree { get; }

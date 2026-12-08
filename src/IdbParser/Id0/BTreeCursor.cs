@@ -345,7 +345,7 @@ public sealed unsafe class BTreeCursor
 
         for (int d = 0; d < BTree.MaxDepth; d++)
         {
-            var page = tree.GetPage(pageNumber);
+            var page = tree.EnterPage(pageNumber);
             pages[d] = pageNumber;
             depth = d;
             if (!page.IsLeaf)
@@ -415,7 +415,7 @@ public sealed unsafe class BTreeCursor
     {
         for (; d < BTree.MaxDepth; d++)
         {
-            var page = tree.GetPage(pageNumber);
+            var page = tree.EnterPage(pageNumber);
             pages[d] = pageNumber;
             depth = d;
             positions[d] = 0;
@@ -437,7 +437,7 @@ public sealed unsafe class BTreeCursor
     {
         for (; d < BTree.MaxDepth; d++)
         {
-            var page = tree.GetPage(pageNumber);
+            var page = tree.EnterPage(pageNumber);
             pages[d] = pageNumber;
             depth = d;
             if (page.IsLeaf)

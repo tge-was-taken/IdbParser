@@ -77,7 +77,7 @@ public static class Id0Writer
     /// </summary>
     public static void WriteTreePage(BTree tree, uint number, bool canonical, Span<byte> destination)
     {
-        var page = tree.GetPage(number);
+        var page = tree.EnterPage(number);
         var format = tree.Format;
         var w = new PageWriter(destination[..tree.PageSize], tree.Version, page.Preceding);
         for (int i = 0; i < page.Count; i++)
