@@ -115,6 +115,12 @@ public abstract class TilType
     public int SourceOffset { get; internal set; }
 
     public int SourceLength { get; internal set; }
+
+    /// <summary>On a decoded root type: name strings stored with the entry, trailing empty ones included.</summary>
+    public int StoredNameCount { get; internal set; }
+
+    /// <summary>On a decoded root type: comment strings stored with the entry, trailing empty ones included.</summary>
+    public int StoredCommentCount { get; internal set; }
 }
 
 /// <summary>Void, unknown, integer, bool and float. <see cref="Size"/> is 0 when it follows the TIL defaults.</summary>
@@ -201,6 +207,9 @@ public sealed class FunctionArg(string? name, TilType type)
     public string? Name { get; } = name;
     public TilType Type { get; } = type;
     public string? Comment { get; init; }
+
+    /// <summary>Stored comment bytes when they start with a control byte (a tagged value, not text); Comment is null then.</summary>
+    public byte[]? RawComment { get; init; }
     public ArgLocation? Location { get; init; }
 
     public const uint ArrayFlag = 0x8;
@@ -301,6 +310,9 @@ public sealed class EnumMember(string? name, ulong value) : TypeMember(name)
 {
     public ulong Value { get; } = value;
 
+    /// <summary>Value as accumulated from the stored deltas, before masking to the enum size.</summary>
+    public ulong StoredValue { get; init; } = value;
+
     /// <summary>For bitmask enums: the mask this member belongs to.</summary>
     public ulong Mask { get; init; }
     public bool IsMask { get; init; }
@@ -355,4 +367,7 @@ public abstract class TypeMember(string? name)
 {
     public string? Name { get; } = name;
     public string? Comment { get; init; }
+
+    /// <summary>Stored comment bytes when they start with a control byte (a tagged value, not text); Comment is null then.</summary>
+    public byte[]? RawComment { get; init; }
 }

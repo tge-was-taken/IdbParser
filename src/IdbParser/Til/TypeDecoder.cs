@@ -12,6 +12,8 @@ internal ref struct TypeDecoder
     private TypeStringReader names;
     private TypeStringReader comments;
     private readonly TilHeader header;
+    private int nameCount;
+    private int commentCount;
 
     private TypeDecoder(TilHeader header, ReadOnlySpan<byte> type, ReadOnlySpan<byte> fieldNames, ReadOnlySpan<byte> fieldComments)
     {
@@ -29,6 +31,8 @@ internal ref struct TypeDecoder
     {
         var decoder = new TypeDecoder(header, type, fieldNames, fieldComments);
         var result = decoder.ReadType();
+        result.StoredNameCount = decoder.nameCount;
+        result.StoredCommentCount = decoder.commentCount;
         consumed = new DecodedLengths(decoder.reader.Position, decoder.names.Position, decoder.comments.Position);
         return result;
     }
@@ -38,16 +42,26 @@ internal ref struct TypeDecoder
         if (names.IsAtEnd)
             return null;
         var bytes = names.ReadPString();
+        nameCount++;
         return bytes.IsEmpty ? null : Encoding.UTF8.GetString(bytes);
     }
 
-    private string? NextComment()
+    // Comments starting with a control byte are tagged values, not text: they are returned in raw.
+    private string? NextComment(out byte[]? raw)
     {
+        raw = null;
         if (comments.IsAtEnd)
             return null;
         var bytes = comments.ReadPString();
-        // Comments starting with a control byte are tagged values, not text.
-        return bytes.IsEmpty || bytes[0] < 0x20 ? null : Encoding.UTF8.GetString(bytes);
+        commentCount++;
+        if (bytes.IsEmpty)
+            return null;
+        if (bytes[0] < 0x20)
+        {
+            raw = bytes.ToArray();
+            return null;
+        }
+        return Encoding.UTF8.GetString(bytes);
     }
 
     private TilType ReadType()
@@ -235,10 +249,10 @@ internal ref struct TypeDecoder
                     argFlags = reader.ReadDe();
                 }
                 string? name = NextName();
-                string? comment = NextComment();
+                string? comment = NextComment(out byte[]? rawComment);
                 var type = ReadType();
                 ArgLocation? location = special ? ReadArgLocation() : null;
-                args[i] = new FunctionArg(name, type) { Comment = comment, Location = location, Flags = argFlags };
+                args[i] = new FunctionArg(name, type) { Comment = comment, RawComment = rawComment, Location = location, Flags = argFlags };
             }
         }
         return new FunctionType(cc, returnType, args)
@@ -328,7 +342,7 @@ internal ref struct TypeDecoder
         for (int i = 0; i < count; i++)
         {
             string? name = NextName();
-            string? comment = NextComment();
+            string? comment = NextComment(out byte[]? rawComment);
             var type = ReadType();
             ValueRepr? repr = hasRepr ? ReadValueRepr() : null;
             var memberAttrs = reader.ReadSdacl();
@@ -336,6 +350,7 @@ internal ref struct TypeDecoder
             members[i] = new UdtMember(name, type)
             {
                 Comment = comment,
+                RawComment = rawComment,
                 Alignment = memberAttrs.GetAlignment(),
                 Attributes = memberAttrs.Bits & ~TypeAttributes.AlignMask,
                 MemberAttributes = memberAttrs,
@@ -408,7 +423,7 @@ internal ref struct TypeDecoder
             for (uint i = 0; i < count; i++)
             {
                 value = AddDelta(value, ReadDelta(wide));
-                members.Add(new EnumMember(NextName(), value & mask) { Comment = NextComment() });
+                members.Add(new EnumMember(NextName(), value & mask) { Comment = NextComment(out byte[]? raw), RawComment = raw, StoredValue = value });
             }
         }
         else
@@ -416,13 +431,20 @@ internal ref struct TypeDecoder
             for (uint g = 0; g < count; g++)
             {
                 int groupSize = reader.ReadDt();
-                ulong groupMask = ReadDelta(wide) & mask;
-                members.Add(new EnumMember(NextName(), groupMask) { Comment = NextComment(), Mask = groupMask, IsMask = true });
+                ulong storedMask = ReadDelta(wide);
+                ulong groupMask = storedMask & mask;
+                members.Add(new EnumMember(NextName(), groupMask)
+                {
+                    Comment = NextComment(out byte[]? raw), RawComment = raw, Mask = groupMask, IsMask = true, StoredValue = storedMask,
+                });
                 ulong value = 0;
                 for (int i = 1; i < groupSize; i++)
                 {
                     value = AddDelta(value, ReadDelta(wide));
-                    members.Add(new EnumMember(NextName(), value & mask) { Comment = NextComment(), Mask = groupMask });
+                    members.Add(new EnumMember(NextName(), value & mask)
+                    {
+                        Comment = NextComment(out byte[]? memberRaw), RawComment = memberRaw, Mask = groupMask, StoredValue = value,
+                    });
                 }
             }
         }
