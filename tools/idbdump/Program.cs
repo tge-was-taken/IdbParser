@@ -65,6 +65,7 @@ internal static class DumpTool
           --checksums       check stored CRC32 values
           --write OUT       write a copy (v6 and v910 only); the input is never modified
           --reencode        with --write: encode every section from the decoded tables
+          --rebuild-id0     with --write: write ID0 as a new packed B-tree
           --compress KIND   with --write: none, zlib (v6) or zstd (v910); default keeps the input's
         """;
 
@@ -222,6 +223,9 @@ internal static class DumpTool
                     break;
                 case "--reencode":
                     write = write with { Reencode = true };
+                    break;
+                case "--rebuild-id0":
+                    write = write with { RebuildId0 = true };
                     break;
                 case "--compress" when i + 1 < args.Length:
                     write = write with

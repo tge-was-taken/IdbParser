@@ -19,6 +19,12 @@ public sealed record IdbWriteOptions
     /// <summary>Encode every section from the decoded tables instead of copying its bytes.</summary>
     public bool Reencode { get; init; }
 
+    /// <summary>
+    /// Write ID0 as a new packed B-tree from the merged records. Always done when the ID0 overlay
+    /// has changes.
+    /// </summary>
+    public bool RebuildId0 { get; init; }
+
     /// <summary>zlib level for v6 sections.</summary>
     public int ZlibLevel { get; init; } = 6;
 
@@ -108,7 +114,8 @@ public static class IdbWriter
             var crc = new Crc32();
             var stored = new CountingWriter(output, crc);
             long length;
-            if (!options.Reencode && compression == info.Compression)
+            bool rebuild = kind == SectionKind.Id0 && MustRebuildId0(input, options);
+            if (!options.Reencode && !rebuild && compression == info.Compression)
             {
                 CopyFileBytes(input, info.DataOffset, info.StoredLength, stored);
                 length = info.Length;
@@ -116,13 +123,13 @@ public static class IdbWriter
             else if (compression == SectionCompression.Zlib)
             {
                 using var compressor = new CompressingWriter(new ZLibStreamEncoder(new ZLibEncoder(options.ZlibLevel)), stored);
-                WriteSection(input, kind, options.Reencode, compressor);
+                WriteSection(input, kind, options, compressor);
                 compressor.Finish();
                 length = compressor.Written;
             }
             else
             {
-                WriteSection(input, kind, options.Reencode, stored);
+                WriteSection(input, kind, options, stored);
                 length = stored.Written;
             }
             sectionHeader[0] = (byte)compression;
@@ -139,7 +146,7 @@ public static class IdbWriter
     {
         var header = input.Header;
         var compression = options.Compression ?? header.StreamCompression;
-        if (!options.Reencode && compression == header.StreamCompression)
+        if (!options.Reencode && compression == header.StreamCompression && !MustRebuildId0(input, options))
         {
             CopyFileBytes(input, 0, input.FileLength, output);
             return;
@@ -156,7 +163,7 @@ public static class IdbWriter
         {
             long offset = data.Written;
             if (info.IsPresent)
-                WriteSection(input, info.Kind, options.Reencode, data);
+                WriteSection(input, info.Kind, options, data);
             long length = data.Written - offset;
             sections[(int)info.Kind] = new SectionInfo(info.Kind, offset, length, compression, length, 0);
         }
@@ -173,11 +180,19 @@ public static class IdbWriter
         output.Overwrite(0, bytes);
     }
 
+    private static bool MustRebuildId0(IdbFile input, IdbWriteOptions options) =>
+        input.Header.GetSection(SectionKind.Id0).IsPresent && (options.RebuildId0 || input.Id0.Overlay is { Count: > 0 });
+
     // Uncompressed section bytes: copied from the input, or encoded from the decoded tables.
-    private static void WriteSection(IdbFile input, SectionKind kind, bool reencode, IBufferWriter<byte> output)
+    private static void WriteSection(IdbFile input, SectionKind kind, IdbWriteOptions options, IBufferWriter<byte> output)
     {
         var section = input.GetSection(kind)!;
-        if (!reencode)
+        if (kind == SectionKind.Id0 && MustRebuildId0(input, options))
+        {
+            Id0Writer.WriteRebuiltSection(input.Id0, output);
+            return;
+        }
+        if (!options.Reencode)
         {
             CopySection(section, output);
             return;

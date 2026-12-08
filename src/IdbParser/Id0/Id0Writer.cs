@@ -108,6 +108,17 @@ public static class Id0Writer
         w.Finish(page.TailWord, page.Data[gapStart..page.FreeOffset]);
     }
 
+    /// <summary>
+    /// Writes a new tree holding the merged records of <paramref name="tree"/> and its overlay:
+    /// packed pages, no free pages. Reads the records twice and keeps a few pages per level in memory.
+    /// </summary>
+    public static void WriteRebuiltSection(BTree tree, IBufferWriter<byte> output)
+    {
+        using var builder = new TreeBuilder(tree);
+        builder.Plan();
+        builder.Write(output);
+    }
+
     /// <summary>Writes every page of the section from the decoded tree, losslessly, one page at a time.</summary>
     public static void WriteSection(BTree tree, IBufferWriter<byte> output)
     {
