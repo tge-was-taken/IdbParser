@@ -12,4 +12,16 @@ public sealed record IdbOpenOptions
 
     /// <summary>Folder for decompressed section files; null uses the system temp folder.</summary>
     public string? TempDirectory { get; init; }
+
+    /// <summary>
+    /// Base TILs searched, in order, for names a local type edit uses that are no local types; IDA copies
+    /// such types into the local types. The caller keeps them open while the database is used.
+    /// </summary>
+    public IReadOnlyList<Til.TilFile>? BaseTils { get; init; }
+
+    /// <summary>
+    /// When <see cref="BaseTils"/> is null: folder (subfolders searched too) with the TILs the database's
+    /// TIL header names as bases, e.g. IDA's til folder. They are opened on the first type edit.
+    /// </summary>
+    public string? TilDirectory { get; init; }
 }

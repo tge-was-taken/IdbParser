@@ -38,6 +38,7 @@ public sealed unsafe partial class IdbFile : IDisposable
     private ImportTable? imports;
     private TilFile? localTypes;
     private LocalTypeTable? typeTable;
+    private List<TilFile>? openedBaseTils;
     private FileRegion[]? layout;
     private bool disposed;
 
@@ -311,7 +312,26 @@ public sealed unsafe partial class IdbFile : IDisposable
     public TilFile? LocalTypes => Volatile.Read(ref typeTable)?.Current ?? GetStoredLocalTypes();
 
     /// <summary>Local type edits: add, replace, rename, delete, alias.</summary>
-    public LocalTypeTable Types => GetOrCreate(ref typeTable, () => new LocalTypeTable(Netnodes, GetStoredLocalTypes));
+    public LocalTypeTable Types => GetOrCreate(ref typeTable, () => new LocalTypeTable(Netnodes, GetStoredLocalTypes, GetBaseTils));
+
+    // Options.BaseTils, else the bases the TIL header names, opened from Options.TilDirectory.
+    private IReadOnlyList<TilFile>? GetBaseTils()
+    {
+        if (options.BaseTils is { } given)
+            return given;
+        if (options.TilDirectory is null || GetStoredLocalTypes() is not { } til)
+            return null;
+        if (Volatile.Read(ref openedBaseTils) is null)
+        {
+            var opened = TilFile.OpenBases(til, [options.TilDirectory]);
+            if (Interlocked.CompareExchange(ref openedBaseTils, opened, null) is not null)
+            {
+                foreach (var baseTil in opened)
+                    baseTil.Dispose();
+            }
+        }
+        return openedBaseTils;
+    }
 
     private TilFile? GetStoredLocalTypes()
     {
@@ -368,6 +388,8 @@ public sealed unsafe partial class IdbFile : IDisposable
             foreach (var owner in owners)
                 owner.Dispose();
             owners.Clear();
+            foreach (var baseTil in openedBaseTils ?? [])
+                baseTil.Dispose();
             file.Dispose();
         }
         finally

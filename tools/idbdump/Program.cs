@@ -33,7 +33,7 @@ internal enum DumpCommand : byte
     Write,
 }
 
-internal sealed record DumpOptions(string Path, DumpCommand Command, string? Argument, long Limit, string? TempDirectory, string? TilFolder)
+internal sealed record DumpOptions(string Path, DumpCommand Command, string? Argument, long Limit, string? TempDirectory, string? TilDirectory)
 {
     public IdbWriteOptions Write { get; init; } = new();
 
@@ -67,7 +67,7 @@ internal sealed class ConsoleProgress : IProgress<IdbProgress>
 internal static class DumpTool
 {
     private const string Usage = """
-        usage: idbdump <file> [command] [--limit N] [--temp DIR] [--tildir DIR]
+        usage: idbdump <file> [command] [--limit N] [--temp DIR] [--til-dir DIR]
         <file> is a database or a .til file (only the type commands apply to .til files).
           (none)            header, sections, B-tree header and page stats
           --walk            walk every record forward: count, key order, time
@@ -89,7 +89,7 @@ internal static class DumpTool
           --decls           print every TIL type as a C declaration
           --symbols         print every TIL symbol as a C declaration
           --macros          print TIL macros
-          --tildir DIR      load base TILs named in the header from DIR
+          --til-dir DIR     base TILs named in the TIL header are in DIR (types, edits)
           --checksums       check stored CRC32 values
           --write OUT       write a copy (v6 and v910 only); the input is never modified
           --reencode        with --write: encode every section from the decoded tables
@@ -131,7 +131,7 @@ internal static class DumpTool
                 TypeDump.Print(til, output, options);
                 return 0;
             }
-            using var idb = await IdbFile.OpenAsync(options.Path, new IdbOpenOptions { TempDirectory = options.TempDirectory }, progress, options.Cancel).ConfigureAwait(false);
+            using var idb = await IdbFile.OpenAsync(options.Path, new IdbOpenOptions { TempDirectory = options.TempDirectory, TilDirectory = options.TilDirectory }, progress, options.Cancel).ConfigureAwait(false);
             if (options.EditScript is not null)
                 Console.Error.WriteLine($"applied {EditScript.Apply(idb, options.EditScript)} edits");
             switch (options.Command)
@@ -279,7 +279,7 @@ internal static class DumpTool
                 case "--macros":
                     command = DumpCommand.Macros;
                     break;
-                case "--tildir" when i + 1 < args.Length:
+                case "--til-dir" when i + 1 < args.Length:
                     tilFolder = args[++i];
                     break;
                 case "--write" when i + 1 < args.Length:

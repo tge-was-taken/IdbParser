@@ -26,12 +26,20 @@ public sealed class LocalTypeTable
 
     private readonly NetnodeStore store;
     private readonly Func<TilFile?> getStored;
+    private readonly Func<IReadOnlyList<TilFile>?> getBaseTils;
     private TilFile? current;
 
-    internal LocalTypeTable(NetnodeStore store, Func<TilFile?> getStored)
+    // Copies of the edit in progress, whose tid nodes are created when an xref first names them.
+    private BaseTypeCopies? copies;
+
+    // Copies IDA stores after later edits (after an early root copy), until an edit copies types again.
+    private readonly HashSet<ulong> deferredOrdinals = [];
+
+    internal LocalTypeTable(NetnodeStore store, Func<TilFile?> getStored, Func<IReadOnlyList<TilFile>?> getBaseTils)
     {
         this.store = store;
         this.getStored = getStored;
+        this.getBaseTils = getBaseTils;
     }
 
     /// <summary>The edited TIL, or null before the first edit.</summary>
@@ -42,13 +50,13 @@ public sealed class LocalTypeTable
     /// <summary>Ordinal of the local type named <paramref name="name"/> (aliases are not names), or 0.</summary>
     public uint GetOrdinal(string name) => GetOrdinal(GetTil(), name);
 
-    // IDA stores a by-name reference to a local type by ordinal. Other names it looks up in the base
-    // TILs and may import the type, which needs those TILs; only the type's own name may be new.
-    private static uint ResolveReference(TilFile til, string target, string name)
+    // IDA stores a by-name reference to a local type by ordinal; other names stay by name. Whether IDA
+    // copies such a type from a base TIL needs those TILs, so without them only the type's own name may be new.
+    private uint ResolveReference(TilFile til, string target, string name)
     {
         uint ordinal = GetOrdinal(til, target);
-        if (ordinal == 0 && target != name)
-            throw new NotSupportedException($"local type {name} names {target}, which is not a local type; IDA would look it up in the base TILs");
+        if (ordinal == 0 && target != name && getBaseTils() is null)
+            throw new NotSupportedException($"local type {name} names {target}, which is not a local type; IDA would look it up in the base TILs, which were not given");
         return ordinal;
     }
 
@@ -66,15 +74,29 @@ public sealed class LocalTypeTable
         CheckNewName(til, nameBytes);
         uint ordinal = til.NextOrdinal;
         var encoded = TypeEncoder.Encode(type, target => ResolveReference(til, target, name));
+        var planned = PlanCopies(til, name, type, ordinal + 1);
         var typeEdit = new BucketEdit();
         typeEdit.Appends.Add(EncodeEntry(nameBytes, ordinal, encoded, comment));
         var symbolEdit = new BucketEdit();
         if (type is EnumType enumType)
             AddEnumSymbols(til, symbolEdit, nameBytes, enumType, null);
-        Rebuild(til, typeEdit, symbolEdit, ordinal + 1, null);
+        AddCopies(til, planned, ordinal, typeEdit, symbolEdit);
+        Rebuild(til, typeEdit, symbolEdit, planned?.NextOrdinal ?? ordinal + 1, null);
 
-        CreateTypeNodes(nameBytes, type);
-        UpdateFolders(tree => tree.AddToRoot(ordinal));
+        copies = planned;
+        try
+        {
+            CreateTypeNodes(nameBytes, type);
+        }
+        finally
+        {
+            copies = null;
+        }
+        UpdateFolders(tree =>
+        {
+            tree.AddToRoot(ordinal);
+            AddCopiesToRoot(tree, planned);
+        });
         return ordinal;
     }
 
@@ -96,6 +118,7 @@ public sealed class LocalTypeTable
         var oldMembers = GetMembers(til, oldType);
 
         var encoded = TypeEncoder.Encode(type, target => ResolveReference(til, target, name));
+        var planned = PlanCopies(til, name, type, til.NextOrdinal);
         byte[] entry = EncodeEntry(nameBytes, ordinal, encoded, comment);
         var typeEdit = new BucketEdit();
         if (renamed)
@@ -109,9 +132,51 @@ public sealed class LocalTypeTable
         }
         var symbolEdit = new BucketEdit();
         AddEnumSymbols(til, symbolEdit, nameBytes, type as EnumType, oldName);
-        Rebuild(til, typeEdit, symbolEdit, til.NextOrdinal, null);
+        AddCopies(til, planned, ordinal, typeEdit, symbolEdit);
+        Rebuild(til, typeEdit, symbolEdit, planned?.NextOrdinal ?? til.NextOrdinal, null);
 
-        UpdateTypeNodes(oldName, oldMembers, oldType is EnumType, nameBytes, type);
+        copies = planned;
+        try
+        {
+            UpdateTypeNodes(oldName, oldMembers, oldType is EnumType, nameBytes, type);
+        }
+        finally
+        {
+            copies = null;
+        }
+        if (planned is not null)
+            UpdateFolders(tree => AddCopiesToRoot(tree, planned));
+    }
+
+    private BaseTypeCopies? PlanCopies(TilFile til, string name, TilType type, uint firstOrdinal) =>
+        getBaseTils() is { } bases ? BaseTypeCopies.Plan(til, bases, name, type, firstOrdinal) : null;
+
+    // Copies follow the edited entry in IDA's store order; an edit that copies first fixes the deferred
+    // copies of earlier edits in place.
+    private void AddCopies(TilFile til, BaseTypeCopies? planned, uint editedOrdinal, BucketEdit typeEdit, BucketEdit symbolEdit)
+    {
+        if (planned is null)
+            return;
+        deferredOrdinals.Clear();
+        var deferred = new List<BaseTypeCopies.Copy>();
+        var order = planned.GetStoreOrder(deferred);
+        order.AddRange(deferred);
+        foreach (var copy in order)
+        {
+            byte[] nameBytes = GetNameBytes(copy.Name);
+            var encoded = TypeEncoder.Encode(copy.Type, target => planned.GetOrdinal(target, editedOrdinal));
+            typeEdit.Appends.Add(EncodeEntry(nameBytes, copy.Ordinal, encoded, copy.Comment, StorageClass.Unknown));
+            if (copy.Type is EnumType enumType)
+                AddEnumSymbols(til, symbolEdit, nameBytes, enumType, null);
+        }
+        foreach (var copy in deferred)
+            deferredOrdinals.Add(copy.Ordinal);
+    }
+
+    private static void AddCopiesToRoot(FolderTree tree, BaseTypeCopies? planned)
+    {
+        foreach (var copy in planned?.All ?? [])
+            tree.AddToRoot(copy.Ordinal);
     }
 
     /// <summary>Renames the type at <paramref name="ordinal"/>; IDA moves the entry to the end of the bucket.</summary>
@@ -173,6 +238,7 @@ public sealed class LocalTypeTable
 
         foreach (string node in GetTidNames(name, type))
             ReleaseTid(node);
+        deferredOrdinals.Remove(ordinal);
         UpdateFolders(tree => tree.Remove(ordinal));
     }
 
@@ -487,11 +553,8 @@ public sealed class LocalTypeTable
     {
         if (type is UdtType udt)
         {
-            foreach (var member in udt.Members)
-            {
-                if (!string.IsNullOrEmpty(member.Name))
-                    yield return member.Name;
-            }
+            for (int i = 0; i < udt.Members.Length; i++)
+                yield return GetMemberName(udt, i);
         }
         else if (type is EnumType enumType)
         {
@@ -507,8 +570,29 @@ public sealed class LocalTypeTable
     {
         string typeName = Encoding.UTF8.GetString(name);
         var typeNode = store.CreateNode("$$ " + typeName);
+        AddTypeNodeContents(typeNode.Id, typeName, type);
+    }
+
+    // A copy's tid comes before the nodes of the copies it makes, its member nodes after them.
+    private void CreateCopyNodes(BaseTypeCopies.Copy copy)
+    {
+        copy.HasNodes = true;
+        var node = store.CreateNode("$$ " + copy.Name);
+        if (copy.Name.Contains("::$", StringComparison.Ordinal))
+            node.SetSupval(0, [1], NetnodeTag.Alt);
+        foreach (var child in copy.Children)
+        {
+            if (!child.HasNodes)
+                CreateCopyNodes(child);
+        }
+        AddTypeNodeContents(node.Id, copy.Name, copy.Type);
+    }
+
+    // The typedef xref, then the member nodes with their xrefs.
+    private void AddTypeNodeContents(ulong typeNode, string typeName, TilType type)
+    {
         if (GetXrefTarget(type) is { } typeTarget)
-            AddMemberXref(typeNode.Id, typeTarget);
+            AddMemberXref(typeNode, typeTarget);
         if (type is EnumType enumType)
         {
             foreach (string member in GetMemberNames(enumType))
@@ -517,15 +601,17 @@ public sealed class LocalTypeTable
         }
         if (type is not UdtType udt)
             return;
-        foreach (var member in udt.Members)
+        for (int i = 0; i < udt.Members.Length; i++)
         {
-            if (string.IsNullOrEmpty(member.Name))
-                continue;
-            var node = store.CreateNode($"$$ {typeName}.{member.Name}");
-            if (GetXrefTarget(member.Type) is { } target)
+            var node = store.CreateNode($"$$ {typeName}.{GetMemberName(udt, i)}");
+            if (GetXrefTarget(udt.Members[i].Type) is { } target)
                 AddMemberXref(node.Id, target);
         }
     }
+
+    // IDA names the tid node of an unnamed member by its index.
+    private static string GetMemberName(UdtType udt, int index) =>
+        string.IsNullOrEmpty(udt.Members[index].Name) ? $"anonymous_{index}" : udt.Members[index].Name!;
 
     private readonly record struct MemberInfo(string Name, long BitOffset, TilType? Type);
 
@@ -544,10 +630,7 @@ public sealed class LocalTypeTable
                 offsets = null;
             }
             for (int i = 0; i < udt.Members.Length; i++)
-            {
-                if (!string.IsNullOrEmpty(udt.Members[i].Name))
-                    members.Add(new(udt.Members[i].Name!, offsets?[i] ?? -1, udt.Members[i].Type));
-            }
+                members.Add(new(GetMemberName(udt, i), offsets?[i] ?? -1, udt.Members[i].Type));
         }
         else
         {
@@ -647,10 +730,10 @@ public sealed class LocalTypeTable
                 return null;
             name = til.Types[index].GetName();
         }
-        else if (til.Types.IndexOf(name) < 0)
-        {
+        if (copies is not null && copies.ByName.TryGetValue(name, out var copy) && !copy.HasNodes)
+            CreateCopyNodes(copy);
+        if (til.Types.IndexOf(name) < 0)
             return null;
-        }
         return store.TryGetNodeId("$$ " + name, out ulong id) ? id : store.CreateNode("$$ " + name).Id;
     }
 
@@ -714,9 +797,9 @@ public sealed class LocalTypeTable
 
         var output = new ArrayBufferWriter<byte>(til.Length + 1024);
         BufferWriting.WriteBytes(output, header);
-        WriteBucket(til.Symbols, symbols, output);
+        WriteBucket(til.Symbols, symbols, output, null);
         TilWriter.WriteOrdinals(flags, nextOrdinal, aliasList.ToArray(), output);
-        WriteBucket(til.Types, types, output);
+        WriteBucket(til.Types, types, output, deferredOrdinals);
         if ((flags & TilFlags.Macros) != 0)
             TilWriter.WriteBucket(til.Macros, zip: false, output);
         BufferWriting.WriteBytes(output, til.TrailingBytes);
@@ -729,12 +812,19 @@ public sealed class LocalTypeTable
         current = rebuilt;
     }
 
-    private static void WriteBucket(TilBucket bucket, BucketEdit edit, IBufferWriter<byte> output)
+    // Entries with a deferred ordinal stay at the end, after the appended ones.
+    private static void WriteBucket(TilBucket bucket, BucketEdit edit, IBufferWriter<byte> output, HashSet<ulong>? deferred)
     {
         var entries = new ArrayBufferWriter<byte>(bucket.Size + 256);
         int count = 0;
+        var moved = new List<int>();
         for (int i = 0; i < bucket.Count; i++)
         {
+            if (deferred is { Count: > 0 } && deferred.Contains(bucket[i].Ordinal) && !edit.Changes.ContainsKey(i))
+            {
+                moved.Add(i);
+                continue;
+            }
             if (edit.Changes.TryGetValue(i, out byte[]? changed))
             {
                 if (changed is null)
@@ -750,6 +840,11 @@ public sealed class LocalTypeTable
         foreach (byte[] entry in edit.Appends)
         {
             BufferWriting.WriteBytes(entries, entry);
+            count++;
+        }
+        foreach (int i in moved)
+        {
+            BufferWriting.WriteBytes(entries, bucket[i].Raw);
             count++;
         }
         TilWriter.WriteBucket(count, entries.WrittenCount, zip: false, o => BufferWriting.WriteBytes(o, entries.WrittenSpan), output);

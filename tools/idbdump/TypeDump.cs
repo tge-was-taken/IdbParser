@@ -19,9 +19,9 @@ internal static class TypeDump
 
     public static void Print(TilFile til, TextWriter output, DumpOptions options)
     {
-        if (options.TilFolder is not null)
+        if (options.TilDirectory is not null)
         {
-            foreach (string name in til.LoadBases([options.TilFolder]))
+            foreach (string name in til.LoadBases([options.TilDirectory]))
                 output.WriteLine($"// base TIL {name} not found");
         }
         switch (options.Command)
@@ -93,6 +93,7 @@ internal static class TypeDump
         if (!typeEntry.Comment.IsEmpty)
             output.WriteLine($"// {Encoding.UTF8.GetString(typeEntry.Comment)}");
         output.WriteLine(new TypePrinter(owner).PrintDeclaration(typeEntry.GetName(), owner.GetType(index)));
+        output.WriteLine($"// flags 0x{typeEntry.Flags:X} sc {typeEntry.StorageClass} type {Convert.ToHexString(typeEntry.TypeString)} fields {Convert.ToHexString(typeEntry.FieldNames)} cmt {Convert.ToHexString(typeEntry.Comment)} fcmts {Convert.ToHexString(typeEntry.FieldComments)}");
     }
 
     private static void PrintAll(TilFile til, TilBucket bucket, TextWriter output, long limit, bool expandReference, CancellationToken cancel)

@@ -151,6 +151,35 @@ public sealed unsafe class TilFile : IDisposable
         return missing;
     }
 
+    /// <summary>
+    /// Opens the TILs that <paramref name="til"/>'s header names as bases, with their own bases, from the
+    /// first folder (or subfolder) that has "name.til". Throws when one is missing; the caller disposes them.
+    /// </summary>
+    public static List<TilFile> OpenBases(TilFile til, IReadOnlyList<string> folders)
+    {
+        var opened = new List<TilFile>();
+        try
+        {
+            foreach (string name in til.Header.Dependencies)
+            {
+                string path = FindTilFile(name, folders) ?? throw new FileNotFoundException($"base TIL {name} not found in {string.Join(", ", folders)}");
+                var baseTil = Open(path);
+                opened.Add(baseTil);
+                baseTil.PointerSize = til.PointerSize;
+                baseTil.Compiler = til.Compiler;
+                if (baseTil.LoadBases(folders) is [var missing, ..])
+                    throw new FileNotFoundException($"base TIL {missing} not found in {string.Join(", ", folders)}");
+            }
+            return opened;
+        }
+        catch
+        {
+            foreach (var baseTil in opened)
+                baseTil.Dispose();
+            throw;
+        }
+    }
+
     private static string? FindTilFile(string name, IReadOnlyList<string> folders)
     {
         string fileName = name.EndsWith(".til", StringComparison.OrdinalIgnoreCase) ? name : name + ".til";

@@ -1213,20 +1213,23 @@ the database keep their references by name, also when another edit saves the TIL
 (I:t16 e9b, e10b, e11 on ctdata; same on m507dll, Devil4 from IDA 7.7 and
 kernel32-v6.5 resaved by IDA 9.3, all TIL format 0x12 or later). A name that is
 no local type stays by name when no base TIL has it (I:e9, `nosuch`), but a
-base TIL type is copied into the local types as well (I:e10, `MSG`); the
-library cannot see the base TILs yet, so it refuses such names.
+base TIL type may be copied into the local types (I:e10, `MSG`). The library
+needs the base TILs for that (it refuses such names without them).
 
-Copies from a base TIL (I:np_u t2 b1, base `mssdk64_win7`: `ltset` of
-`typedef MEMORYSTATUSEX t2a` and `typedef SYSTEM_INFO *t2b`, neither name a
-local type):
+Copies from a base TIL (I:np_u t2, base `mssdk64_win7`; runs b1 to b3, c1 to
+c7, d1 to d4 in ida-validate/t2, each `ltset` of a type naming base types that
+are no local types):
 
 | Fact | Observed |
 |---|---|
-| what is copied | a type named directly (not behind a pointer) and, recursively, the types its own definition names directly: `MEMORYSTATUSEX` (376), its target `_MEMORYSTATUSEX` (377), that struct's member type `DWORDLONG` (378); `ULONGLONG` and `DWORD` were local types already. `SYSTEM_INFO` behind the pointer is not copied and stays by name |
-| ordinals | the edited type first (t2a 375), then the copies depth first; the next edit continues after them (t2b 379) |
-| TIL bucket order | t2a, MEMORYSTATUSEX, t2b, DWORDLONG, _MEMORYSTATUSEX: the last two copies were stored again after t2b (not yet explained) |
-| ID0 | tid nodes in the same depth-first order (`$$ t2a`, `$$ MEMORYSTATUSEX`, `$$ _MEMORYSTATUSEX`, `$$ DWORDLONG`, then the member nodes `$$ _MEMORYSTATUSEX.<member>`, then `$$ t2b`); typedef and member xrefs (`d`/`D` = 03) as for added types, also to existing local types (`DWORD`, `ULONGLONG`) |
-| folders | the root record of `$ dirtree/tinfos` was deleted (not yet explained; IDA rebuilds a missing tree) |
+| what the edited type copies | the names that get a tid xref: a typedef's target and udt member types, arrays stripped (`typedef MEMORYSTATUSEX`, `COORD c[2]`, member `LPOVERLAPPED o`). Names behind a pointer (`SYSTEM_INFO *`, member `CONSOLE_CURSOR_INFO *p`) and function argument types (`BOOL f(SMALL_RECT)`) are not copied (b1, b3) |
+| what a copy copies | every name in its own type, also behind pointers, in function return and argument types and nested anonymous types, recursively: `LPOVERLAPPED` brings `_OVERLAPPED` and its unions `_OVERLAPPED::$...` (c1); `PEXCEPTION_ROUTINE` brings the function `EXCEPTION_ROUTINE` and its return enum (d3). Names already local are not copied again |
+| type strings | the edited type keeps every base name by name, also the ones copied in the same edit (`3D` + `MEMORYSTATUSEX`); references to existing local types become ordinals as for other edits. A copy is the base entry's type string and field names with every name that is now a local type (existing or copied, also the copy itself behind a pointer) replaced by `#` + de ordinal; other names stay by name. Flags 0x7FFFFFFF, storage class 0, no comment (the base TIL has no type comments) |
+| ordinals | the edited type first (its own ordinal on replace, d4), then the copies in depth-first preorder: for each name the edited type copies, in member order, the copy, then the names of its type in type string order (return type before arguments) |
+| TIL bucket order | each copy is appended after the copies of the names in its type (postorder), except an early copy, which is appended before them: one with a dependency reached by value, or through a pointer to a function, that is a struct, union or function being copied and that itself names another type being copied (`MEMORYSTATUSEX` before `DWORDLONG`, `_MEMORYSTATUSEX`; `_OVERLAPPED` before its unions; `_SINGLE_LIST_ENTRY`, whose only copied name is itself, is not early). When the first copy of the edit is early, the copies after it stay at the end of the bucket until the next edit that copies types, which first fixes them in place (b1: `t2b` was stored before them, d1: `t3a` after them) |
+| enum copies | the members are appended to the symbol bucket as for an added enum (b3, d3) |
+| ID0 | tid nodes in the ordinal order, but the member nodes of a copy follow the nodes of everything it copies (`$$ _OVERLAPPED`, its unions' nodes and member nodes, then `$$ _OVERLAPPED.Internal`); a member node of the edited type comes before the copies its type makes. An unnamed udt member gets the node `$$ type.anonymous_<index>` (member index from 0); the tid of a nested anonymous type (name part after `::` starting with `$`) has altval 0 = 1. Typedef and member xrefs (`d`/`D` = 03) as for added types |
+| folders | every copied ordinal is added to the root of `$ dirtree/tinfos` like an added type (the root record changes; it is not deleted) |
 
 Databases from before IDA 9.0 list structs and enums in `$ structs` and
 `$ enums` (altval i = struct or enum node id + 1, altval -1 = count). IDA 9.3 converts
