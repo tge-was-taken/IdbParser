@@ -738,7 +738,8 @@ nodes use tags A D E F H K M N R S V X a c d f g i l m n s u v. Non-node keys:
 
 IDA 5.x to 8.x stored structs and enums in `$ structs` / `$ enums` netnodes
 ([idbutil] [pidb]). IDA 9 keeps them only as local types in the TIL section
-([rs]). The TIL section uses the format below.
+([rs]). The TIL section uses the format below. IDA 9 names a tid node `$$ name`
+for each local type and member (see Local type edits).
 
 ## ID1: flags per address
 
@@ -1139,6 +1140,40 @@ signed bits or swap with their typedef, packed copies of base classes named
 `name:NNN` appear). The stored TIL section of such a file holds only the
 types that existed before the upgrade (V:kernel32-v5.0 has 0 stored, IDA 9.3
 shows 110; Devil4, kernel32-v6.3, v7.5).
+
+### Local type edits
+
+Observed with `set_named_type`/`set_numbered_type` (NTF_REPLACE), `rename_type`,
+`del_numbered_type` and `set_type_alias` on copies of np_u (IDA 9.3, runs
+ida-validate/t16 e1 to e8, e2b), diffing the saved databases. The library writes
+the same TIL section and ID0 records for these edits (I:np_u t16; root save
+counters and analysis queue entries aside, as for other edits).
+
+| Edit | TIL | ID0 |
+|---|---|---|
+| add | entry appended with flags 0x7FFFFFFF, storage class 0; next ordinal + 1; an enum's members are appended to the symbol bucket (name, value as the ordinal field, type `3D` + p_string enum name) | tid node `$$ name` (`$ MAX NODE` + 1), then one per named member: `$$ type.member` for structs and unions, `$$ member` for enums; the ordinal is added to the root of `$ dirtree/tinfos` |
+| replace | entry rewritten in place; enum symbols: kept members stay in place with the new value, removed ones go, new ones are appended | member nodes kept by name, else a struct member at the same bit offset keeps (and renames) the old node (I:e2b); other old member nodes are released first, then new ones created |
+| rename | entry moved to the end of the bucket with the new name, type string unchanged; enum symbols get the new name in place | tid nodes renamed in place (same ids) |
+| delete | entry removed, enum symbols removed; ordinals are not reused (next ordinal unchanged) | type and member nodes released with both sides of their xrefs; ordinal removed from every folder |
+| alias src -> dst | src entry removed; (src, dst) appended to the alias table, header flag TIL_ALI (0x20) set | src nodes released with their xrefs (no new xrefs to dst); src added to the root folder, also when another folder lists it (I:e5) |
+
+A struct or union member whose type, arrays stripped, is a reference to a
+local type (typedef, struct, union or enum, by name or ordinal) has an xref to
+that type's tid: `d` [target] = 03 at the member node and `D` [member] = 03 at
+the target node; pointers have none (V:np_u all 573 such members, I:e1, e7; Devil4, upgraded from IDA 8, has 809 such members without one).
+Applied data also has `D` [address] at the tid. When a released node is the
+last id handed out, `$ MAX NODE` steps back by one, so the next node reuses the
+id (I:e7, e8).
+
+IDA does not refuse: deleting a type used by other types leaves dangling
+references, deleting an applied struct undefines its items, renaming leaves
+references by name (p_string name) dangling, and a replace with a new size
+keeps items and only queues them for analysis (I:e2, e3). The library refuses
+these: delete while another type, symbol, alias or address type (supvals
+0x3000 to 0x3FFF and 0x9000 on, [sdk nalt.hpp]) refers to the type by name or
+ordinal, or any tid of it has an xref; rename while it is referenced by name;
+replace with a new size while its tid has xrefs; alias when items use the
+source. Enum aliases were not observed and are refused.
 
 ## How to use the patterns
 
