@@ -39,9 +39,6 @@ public sealed record IdbWriteOptions
 /// </summary>
 public static class IdbWriter
 {
-    /// <summary>Uncompressed bytes per zstd frame in a v910 stream.</summary>
-    public const long ZstdFrameSize = 32L << 20;
-
     private const int CopyChunk = 1 << 20;
     private const int V6SectionHeaderLength = 9;
 
@@ -141,7 +138,7 @@ public static class IdbWriter
     }
 
     // Header placeholder, then the sections in slot order and a CRC32 of them as one stream,
-    // zstd-compressed with a new frame every 32 MiB of input when asked.
+    // zstd-compressed as one frame when asked (IDA 9.3 misreads streams of several frames).
     private static void WriteV910(IdbFile input, FileOutput output, IdbWriteOptions options)
     {
         var header = input.Header;
@@ -154,7 +151,7 @@ public static class IdbWriter
         BufferWriting.WriteZeros(output, header.Length);
         var sections = new SectionInfo[IdbHeader.SectionCount];
         using var compressor = compression == SectionCompression.Zstd
-            ? new CompressingWriter(new ZstdStreamEncoder(new ZstandardEncoder(options.ZstdLevel)), output, ZstdFrameSize)
+            ? new CompressingWriter(new ZstdStreamEncoder(new ZstandardEncoder(options.ZstdLevel)), output)
             : null;
         IBufferWriter<byte> stream = compressor is null ? output : compressor;
         var crc = new Crc32();

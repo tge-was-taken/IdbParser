@@ -119,32 +119,22 @@ public class IdbWriterTests
     }
 
     [Test]
-    public async Task StartsNewZstdFrameAfterFrameSize()
+    public async Task WritesZstdAsOneFrame()
     {
         var input = new byte[100_000];
         new Random(1).NextBytes(input.AsSpan(0, 50_000));
         var packed = new ArrayBufferWriter<byte>();
-        using (var writer = new CompressingWriter(new ZstdStreamEncoder(new ZstandardEncoder()), packed, 32_768))
+        using (var writer = new CompressingWriter(new ZstdStreamEncoder(new ZstandardEncoder()), packed))
         {
             writer.Write(input);
             writer.Finish();
         }
         using var decoder = new ZstandardDecoder();
         var output = new byte[input.Length + 1];
-        int frames = 0, read = 0, produced = 0;
-        while (read < packed.WrittenCount)
-        {
-            var status = decoder.Decompress(packed.WrittenSpan[read..], output.AsSpan(produced), out int consumed, out int written);
-            read += consumed;
-            produced += written;
-            if (status == OperationStatus.Done)
-            {
-                frames++;
-                decoder.Reset();
-            }
-        }
-        await Assert.That(frames).IsEqualTo(4);
-        await Assert.That(output.AsSpan(0, produced).SequenceEqual(input)).IsTrue();
+        var status = decoder.Decompress(packed.WrittenSpan, output, out int consumed, out int written);
+        await Assert.That(status).IsEqualTo(OperationStatus.Done);
+        await Assert.That(consumed).IsEqualTo(packed.WrittenCount);
+        await Assert.That(output.AsSpan(0, written).SequenceEqual(input)).IsTrue();
     }
 
     private static bool IsWritable(IdbFile idb) => idb.Header.Version is HeaderVersion.V6 or HeaderVersion.V910;

@@ -7,15 +7,12 @@ namespace IdbParser;
 internal interface IStreamEncoder : IDisposable
 {
     OperationStatus Compress(ReadOnlySpan<byte> source, Span<byte> destination, out int consumed, out int written, bool isFinalBlock);
-    void Reset();
 }
 
 internal sealed class ZLibStreamEncoder(ZLibEncoder encoder) : IStreamEncoder
 {
     public OperationStatus Compress(ReadOnlySpan<byte> source, Span<byte> destination, out int consumed, out int written, bool isFinalBlock) =>
         encoder.Compress(source, destination, out consumed, out written, isFinalBlock);
-
-    public void Reset() => encoder.Reset();
 
     public void Dispose() => encoder.Dispose();
 }
@@ -24,8 +21,6 @@ internal sealed class ZstdStreamEncoder(ZstandardEncoder encoder) : IStreamEncod
 {
     public OperationStatus Compress(ReadOnlySpan<byte> source, Span<byte> destination, out int consumed, out int written, bool isFinalBlock) =>
         encoder.Compress(source, destination, out consumed, out written, isFinalBlock);
-
-    public void Reset() => encoder.Reset();
 
     public void Dispose() => encoder.Dispose();
 }
@@ -50,8 +45,8 @@ internal sealed class CountingWriter(IBufferWriter<byte> output, Crc32? crc = nu
 }
 
 /// <summary>
-/// Compresses what is written to it into <c>output</c> in chunks. With a frame size, a new
-/// compressed frame starts after every that many input bytes.
+/// Compresses what is written to it into <c>output</c> in chunks, as one zlib stream or one zstd
+/// frame.
 /// </summary>
 internal sealed class CompressingWriter : IBufferWriter<byte>, IDisposable
 {
@@ -60,16 +55,13 @@ internal sealed class CompressingWriter : IBufferWriter<byte>, IDisposable
 
     private readonly IStreamEncoder encoder;
     private readonly IBufferWriter<byte> output;
-    private readonly long frameSize;
     private byte[] buffer = ArrayPool<byte>.Shared.Rent(ChunkSize);
     private int used;
-    private long frameUsed;
 
-    public CompressingWriter(IStreamEncoder encoder, IBufferWriter<byte> output, long frameSize = 0)
+    public CompressingWriter(IStreamEncoder encoder, IBufferWriter<byte> output)
     {
         this.encoder = encoder;
         this.output = output;
-        this.frameSize = frameSize;
     }
 
     public CompressingWriter(ZLibEncoder encoder, IBufferWriter<byte> output)
@@ -106,12 +98,11 @@ internal sealed class CompressingWriter : IBufferWriter<byte>, IDisposable
         Written += count;
     }
 
-    /// <summary>Compresses the rest and ends the last frame.</summary>
+    /// <summary>Compresses the rest and ends the stream.</summary>
     public void Finish()
     {
         CompressPending();
-        if (frameUsed > 0 || Written == 0)
-            Run([], isFinalBlock: true);
+        Run([], isFinalBlock: true);
     }
 
     public void Dispose()
@@ -124,22 +115,8 @@ internal sealed class CompressingWriter : IBufferWriter<byte>, IDisposable
 
     private void CompressPending()
     {
-        var pending = buffer.AsSpan(0, used);
-        while (!pending.IsEmpty)
-        {
-            int n = pending.Length;
-            if (frameSize > 0)
-                n = (int)Math.Min(n, frameSize - frameUsed);
-            Run(pending[..n], isFinalBlock: false);
-            frameUsed += n;
-            pending = pending[n..];
-            if (frameSize > 0 && frameUsed == frameSize)
-            {
-                Run([], isFinalBlock: true);
-                encoder.Reset();
-                frameUsed = 0;
-            }
-        }
+        if (used > 0)
+            Run(buffer.AsSpan(0, used), isFinalBlock: false);
         used = 0;
     }
 
