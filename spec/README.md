@@ -567,6 +567,9 @@ IDA 5.x to 8.x stored structs and enums in `$ structs` / `$ enums` netnodes
 
 The rest of page 0 (0x2000 bytes) is zero. From 0x2000, each range in order
 stores `end - start` u32 flag words, back to back ([rs], V:np_u, Devil4).
+The section is exactly `page count` x 0x2000 bytes, u32 0x04 is 3 and u32 0x0C
+is 0x800, and the bytes after the last flag word are zero, in every `VA*`
+sample (V:all 49, SectionLayoutTests).
 Words are 8 bytes in `IDA2` files even for 32-bit targets (V:gta3).
 
 ### `Va0` to `Va4` form (older)
@@ -577,7 +580,14 @@ Words are 8 bytes in `IDA2` files even for 32-bit targets (V:gta3).
 | u16 range count, u16 page count | [rs], V:kernel32-v6.3 |
 | range count x (word start, word end, word section offset of the flags) | [rs], V:kernel32-v5.0 |
 
-`Va4` appears in header v1, v4 and v5 files (V:kernel32 series).
+`Va4` appears in header v1, v4 and v5 files (V:kernel32 series). The section
+is `page count` x 0x2000 bytes and the header page is zero after the range table
+(V:kernel32-v5.0, v6.3, v6.4). The page that holds the end of the last range
+is filled to its end with flag words for the following addresses (non-zero:
+kernel32-v5.0 range 0x689DD000-0x689DE230 ends at section offset 0x3748C0,
+2,757 of the 5,952 bytes up to 0x376000 are non-zero, words like 0x1ED with
+the has-value bit); the gap after an earlier range up to the next range's page
+is zero (V:kernel32-v5.0 0x36EB80-0x370000). A writer copies those bytes.
 
 ### Flag word
 
@@ -626,7 +636,10 @@ IDA 9 `flags64_t` operand types 2 and up are not in ID1 ([rs]).
 | page size | 0x2000 (implied) | u32 | [rs] |
 
 From page 1 (offset = page size): a sorted array of words, the addresses that
-have names. In `IDA2` files `count` is twice the number of names ([rs], V:Devil4
+have names. The section is exactly `page count` x page size bytes; the header
+page after `count` (after the page size in `Va*`) and the bytes after the last
+word are zero; `non-empty` is 1 exactly when there are names (V:all 54,
+SectionLayoutTests). In `IDA2` files `count` is twice the number of names ([rs], V:Devil4
 42,459 names fit 43 pages). In `IDA1` files `count` is the number of names
 (V:kernel32-v5.0, kernel32-v6.3 .idb). The names themselves are in ID0.
 
@@ -637,7 +650,7 @@ Holds flags for addresses outside the ID1 ranges ([rs] `id2.rs`).
 | Field | Src |
 |---|---|
 | magic `IDAS\x1D\xA5\x55\x55\x00` (9 bytes) | [rs], V:all |
-| range list 1, range list 2: `dd count`, then count x (ea start delta, ea length); start = running address + delta, end = start + length | [rs], V:np_u, Devil4 |
+| range list 1, range list 2: `dd count`, then count x (ea start delta, ea length); start = running address + delta, end = start + length; the running address starts at 0 for each list and moves to each range's end | [rs] `id2.rs` read_ranges, V:np_u, Devil4 |
 | entries until the address is all ones: ea delta (running address += delta), then `dd flags` (ID1 flag word) and ea length | [rs], V:np_u, Devil4, default.exe |
 
 An entry of length n > 0 is an item head covering n addresses. Addresses inside
@@ -646,8 +659,8 @@ IDA reports the others as tail without a value, flag word 0x200 (V:np_u
 0x140034DC0 len 0x4D0, entries stop at 0x140035000; IDA 9.3 `get_full_flags`
 0x200 at 0x140035034. Same on m507dll, gta3).
 
-Every sample section parses to exactly its stored size (V:np_u, Devil4,
-default.exe, gta3, m507dll, ctdata). Purpose of the two range lists is unknown.
+Every sample section parses to exactly its stored size, terminator included
+(V:all 54, SectionLayoutTests). Purpose of the two range lists is unknown.
 
 ## TIL
 

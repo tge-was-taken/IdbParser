@@ -528,6 +528,7 @@ struct Id1RangeFlagsAt {
 };
 
 // "VA*\0" (IDA 6.5+): header page, then the flags of all ranges back to back.
+// Section size = page_count * 0x2000; zero after the range table and after the last flag word.
 struct Id1SectionVaX {
     char magic[4];
     u32 version;        // 3
@@ -538,7 +539,9 @@ struct Id1SectionVaX {
     Id1RangeFlags range_flags[range_count] @ g_section_base + 0x2000;
 };
 
-// "Va0".."Va4": each range carries the section offset of its flags.
+// "Va0".."Va4": each range carries the section offset of its flags. Section size =
+// page_count * 0x2000. The page holding the end of the last range is filled with flag
+// words for the addresses after it (not zero).
 struct Id1SectionVaN {
     char magic[4];
     u16 range_count;
@@ -592,7 +595,8 @@ struct NamSection {
         if (g_word == 8) { u64 count; } else { u32 count; }
         u32 page_size;
     }
-    // In IDA2 files `count` is in 4-byte units, twice the number of names.
+    // In IDA2 files `count` is in 4-byte units, twice the number of names. Section size =
+    // page_count * page_size; zero after the header fields and after the last name.
     if (g_word == 8)
         u64 names[count / 2] @ g_section_base + page_size;
     else
@@ -604,6 +608,7 @@ struct NamSection {
 
 // --- ID2: sparse flags (packed) ---------------------------------------------
 
+// The running address starts at 0 for each list and ends at each range's end.
 struct Id2Range {
     PackedEa start_delta;  // added to the running address
     PackedEa length;       // added to the running address

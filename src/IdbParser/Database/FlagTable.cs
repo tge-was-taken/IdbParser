@@ -6,6 +6,24 @@ namespace IdbParser.Database;
 /// <summary>Address range of ID1 flags; <see cref="Offset"/> is the section offset of the first flag word.</summary>
 public readonly record struct FlagRange(ulong Start, ulong End, long Offset);
 
+/// <summary>
+/// ID1 header fields as stored (spec: ID1). <see cref="Version"/> and <see cref="Unknown0C"/> exist in
+/// the VA* form only. <see cref="Length"/> is the end of the range table.
+/// </summary>
+public readonly record struct Id1Header(uint Magic, uint Version, uint RangeCount, uint Unknown0C, uint PageCount, int Length)
+{
+    public bool IsVaStar => Magic == FlagTable.VaStarMagic;
+}
+
+/// <summary>Address range [Start, End).</summary>
+public readonly record struct AddressRange(ulong Start, ulong End);
+
+/// <summary>
+/// ID2 layout apart from the entries: the two range lists and the number of bytes the decoder
+/// consumed, terminator included.
+/// </summary>
+public sealed record Id2Layout(AddressRange[] FirstRanges, AddressRange[] SecondRanges, long DecodedLength);
+
 /// <summary>One ID2 entry: flags for <see cref="Length"/> addresses from <see cref="Start"/>.</summary>
 public readonly record struct SparseFlags(ulong Start, uint Flags, ulong Length);
 
@@ -16,6 +34,7 @@ public readonly record struct SparseFlags(ulong Start, uint Flags, ulong Length)
 public sealed class FlagTable
 {
     private const int PageSize = 0x2000;
+    internal const uint VaStarMagic = 0x002A4156;
 
     private static ReadOnlySpan<byte> Id2Magic => [(byte)'I', (byte)'D', (byte)'A', (byte)'S', 0x1D, 0xA5, 0x55, 0x55, 0x00];
 
@@ -23,21 +42,52 @@ public sealed class FlagTable
     private readonly Section? id2;
     private readonly int wordSize;
     private readonly FlagRange[] ranges;
+    private readonly Id1Header id1Header;
     private SparseFlags[]? sparse;
+    private Id2Layout? id2Layout;
 
     internal FlagTable(Section? id1, Section? id2, int wordSize)
     {
         this.id1 = id1;
         this.id2 = id2;
         this.wordSize = wordSize;
-        ranges = id1 is null ? [] : ReadRanges(id1, wordSize);
+        ranges = id1 is null ? [] : ReadRanges(id1, wordSize, out id1Header);
+    }
+
+    /// <summary>ID1 header as stored; default when there is no ID1 section.</summary>
+    public Id1Header Id1Header => id1Header;
+
+    /// <summary>
+    /// Section offset after the last flag word of any range. Bytes from here to the section end are
+    /// zero in VA* sections; Va* sections fill the last page with flag words past the range end.
+    /// </summary>
+    public long Id1DataEnd
+    {
+        get
+        {
+            long end = 0;
+            foreach (var range in ranges)
+                end = Math.Max(end, range.Offset + (long)(range.End - range.Start) * 4);
+            return end;
+        }
+    }
+
+    /// <summary>ID2 range lists and decoded length; null without an ID2 section. Parsed on first use.</summary>
+    public Id2Layout? Id2Layout
+    {
+        get
+        {
+            if (sparse is null)
+                sparse = ReadSparse(id2, wordSize, out id2Layout);
+            return id2Layout;
+        }
     }
 
     /// <summary>ID1 ranges, sorted by start address.</summary>
     public ReadOnlySpan<FlagRange> Ranges => ranges;
 
     /// <summary>ID2 entries, sorted by address. Parsed on first use.</summary>
-    public ReadOnlySpan<SparseFlags> SparseEntries => sparse ??= ReadSparse(id2, wordSize);
+    public ReadOnlySpan<SparseFlags> SparseEntries => sparse ??= ReadSparse(id2, wordSize, out id2Layout);
 
     /// <summary>Flag words of one ID1 range, one per address.</summary>
     public ReadOnlySpan<uint> GetFlags(in FlagRange range)
@@ -122,16 +172,26 @@ public sealed class FlagTable
     // "VA*\0": u32 3, u32 range count, u32 0x800, u32 page count, then (word start, word end)
     // pairs; flags start at 0x2000, range after range. "Va0".."Va4": u16 range count, u16 page
     // count, then (word start, word end, word offset of the flags).
-    private static FlagRange[] ReadRanges(Section section, int word)
+    private static FlagRange[] ReadRanges(Section section, int word, out Id1Header header)
     {
+        header = default;
         if (section.Length < 16)
             return [];
         var head = section.GetSpan(0, (int)Math.Min(section.Length, PageSize));
+        uint magic = BinaryPrimitives.ReadUInt32LittleEndian(head);
         FlagRange[] result;
-        if (head[..4].SequenceEqual("VA*\0"u8))
+        if (magic == VaStarMagic)
         {
-            int count = (int)BinaryPrimitives.ReadUInt32LittleEndian(head[8..]);
+            uint stored = BinaryPrimitives.ReadUInt32LittleEndian(head[8..]);
+            int count = (int)stored;
             CheckCount(count, 0x14, 2 * word, head.Length);
+            header = new Id1Header(
+                magic,
+                BinaryPrimitives.ReadUInt32LittleEndian(head[4..]),
+                stored,
+                BinaryPrimitives.ReadUInt32LittleEndian(head[0xC..]),
+                BinaryPrimitives.ReadUInt32LittleEndian(head[0x10..]),
+                0x14 + count * 2 * word);
             result = new FlagRange[count];
             long offset = PageSize;
             for (int i = 0; i < count; i++)
@@ -147,6 +207,7 @@ public sealed class FlagTable
         {
             int count = BinaryPrimitives.ReadUInt16LittleEndian(head[4..]);
             CheckCount(count, 8, 3 * word, head.Length);
+            header = new Id1Header(magic, 0, (uint)count, 0, BinaryPrimitives.ReadUInt16LittleEndian(head[6..]), 8 + count * 3 * word);
             result = new FlagRange[count];
             for (int i = 0; i < count; i++)
             {
@@ -176,25 +237,20 @@ public sealed class FlagTable
     private static ulong ReadWord(ReadOnlySpan<byte> b, int word) =>
         word == 8 ? BinaryPrimitives.ReadUInt64LittleEndian(b) : BinaryPrimitives.ReadUInt32LittleEndian(b);
 
-    // Magic, two range lists (dd count, then ea delta and ea length each), then entries of
-    // ea delta, dd flags, ea length until the running address is all ones.
-    private static SparseFlags[] ReadSparse(Section? section, int word)
+    // Magic, two range lists (dd count, then ea start delta and ea length each; the running
+    // address moves to each range end), then entries of ea delta, dd flags, ea length until the
+    // running address is all ones.
+    private static SparseFlags[] ReadSparse(Section? section, int word, out Id2Layout? layout)
     {
+        layout = null;
         if (section is null || section.Length < 9 || section.Length > int.MaxValue)
             return [];
         var data = section.AsSpan();
         if (!data[..9].SequenceEqual(Id2Magic))
             throw new InvalidDataException("bad ID2 magic");
         var r = new PackedReader(data[9..]);
-        for (int list = 0; list < 2; list++)
-        {
-            uint n = r.ReadDd();
-            for (uint i = 0; i < n; i++)
-            {
-                r.ReadEa(word);
-                r.ReadEa(word);
-            }
-        }
+        var first = ReadRangeList(ref r, word);
+        var second = ReadRangeList(ref r, word);
         ulong mask = word == 8 ? ulong.MaxValue : uint.MaxValue;
         var entries = new List<SparseFlags>();
         ulong address = 0;
@@ -207,7 +263,24 @@ public sealed class FlagTable
             ulong length = r.ReadEa(word);
             entries.Add(new SparseFlags(address, flags, length));
         }
+        layout = new Id2Layout(first, second, 9 + r.Position);
         return [.. entries];
+    }
+
+    private static AddressRange[] ReadRangeList(ref PackedReader r, int word)
+    {
+        uint n = r.ReadDd();
+        if (n > r.Remaining / 2)
+            throw new InvalidDataException("ID2 range count exceeds the section");
+        var list = new AddressRange[n];
+        ulong address = 0;
+        for (uint i = 0; i < n; i++)
+        {
+            ulong start = address + r.ReadEa(word);
+            address = start + r.ReadEa(word);
+            list[i] = new AddressRange(start, address);
+        }
+        return list;
     }
 }
 
