@@ -272,9 +272,12 @@ public sealed unsafe partial class IdbFile : IDisposable
 
     public SegmentTable Segments => GetOrCreate(ref segments, () => new SegmentTable(Netnodes));
 
-    public FunctionTable Functions => GetOrCreate(ref functions, () => new FunctionTable(Netnodes, Info.TextEncoding, Info.NetDelta));
+    // Folder records have the flags field from IDA 7.7 on; IDA 9.1+ saves write that form too.
+    internal bool FoldersReadable => Info.DatabaseVersion >= DirTree.FirstVersion || Header.Version == HeaderVersion.V910;
 
-    public NameTable Names => GetOrCreate(ref names, () => new NameTable(Netnodes, GetSection(SectionKind.Nam), Info.NetDelta, () => Flags, Info.DatabaseVersion >= DirTree.FirstVersion));
+    public FunctionTable Functions => GetOrCreate(ref functions, () => new FunctionTable(Netnodes, Info.TextEncoding, Info.NetDelta, () => Flags, () => Segments, FoldersReadable));
+
+    public NameTable Names => GetOrCreate(ref names, () => new NameTable(Netnodes, GetSection(SectionKind.Nam), Info.NetDelta, () => Flags, FoldersReadable));
 
     public CommentTable Comments => GetOrCreate(ref comments, () => new CommentTable(Netnodes, Info.NetDelta, Info.TextEncoding, () => Flags));
 

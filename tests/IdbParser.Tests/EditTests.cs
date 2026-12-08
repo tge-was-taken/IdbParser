@@ -44,7 +44,7 @@ public class EditTests
                 await Assert.That(result.Status).IsEqualTo(ChecksumStatus.Match);
             await plan.Check(edited, edited.Names, edited.Comments, edited.Flags, edited.Functions, stored);
             bool hadTree = stored.Netnodes.TryGetNode("$ dirtree/names", out _);
-            bool readable = stored.Info.DatabaseVersion >= DirTree.FirstVersion;
+            bool readable = stored.FoldersReadable;
             await Assert.That(edited.Netnodes.TryGetNode("$ dirtree/names", out _)).IsEqualTo(hadTree && readable);
             if (hadTree && readable)
                 await Assert.That(plan.IsNameTreeUpdated(edited)).IsTrue();

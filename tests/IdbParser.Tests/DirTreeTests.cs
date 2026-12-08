@@ -24,7 +24,7 @@ public class DirTreeTests
             if (!DirTree.TryLoad(node, out var tree))
             {
                 // Records without the flags field (IDA 7.6 and older) are not read.
-                await Assert.That(idb.Info.DatabaseVersion < DirTree.FirstVersion).IsTrue();
+                await Assert.That(idb.FoldersReadable).IsFalse();
                 continue;
             }
             foreach (var folder in tree.Folders)

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using IdbParser;
+using IdbParser.Database;
 
 /// <summary>
 /// Applies an edit script (format in scripts/groundtruth/edits.py): one edit per line,
@@ -41,6 +42,27 @@ internal static class EditScript
                         throw new InvalidDataException($"{path}:{lineNumber}: no function at 0x{ea:X}");
                     idb.Functions.SetComment(function.Start, text, parts[0] == "frcmt");
                     break;
+                case "fadd":
+                    idb.Functions.CreateFunction(ea, Arg(text, 0), (FunctionFlags)Arg(text, 1));
+                    break;
+                case "fdel":
+                    idb.Functions.DeleteFunction(ea);
+                    break;
+                case "fend":
+                    idb.Functions.SetEnd(ea, Arg(text, 0));
+                    break;
+                case "fflags":
+                    idb.Functions.SetFlags(ea, (FunctionFlags)Arg(text, 0));
+                    break;
+                case "tadd":
+                    idb.Functions.AppendTail(ea, Arg(text, 0), Arg(text, 1));
+                    break;
+                case "tdel":
+                    idb.Functions.RemoveTail(ea, Arg(text, 0));
+                    break;
+                case "towner":
+                    idb.Functions.SetTailOwner(ea, Arg(text, 0));
+                    break;
                 default:
                     throw new InvalidDataException($"{path}:{lineNumber}: unknown edit {parts[0]}");
             }
@@ -48,6 +70,9 @@ internal static class EditScript
         }
         return count;
     }
+
+    private static ulong Arg(string text, int index) =>
+        ulong.Parse(text.Split(' ', StringSplitOptions.RemoveEmptyEntries)[index], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
 
     private static string Unescape(string text)
     {

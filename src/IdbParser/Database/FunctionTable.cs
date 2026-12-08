@@ -20,10 +20,14 @@ public enum FunctionFlags : ulong
     SpReady = 0x400,
     FuzzySp = 0x800,
     PrologOk = 0x1000,
-    PurgedOk = 0x2000,
+    PurgedOk = 0x4000,
     Tail = 0x8000,
     Lumina = 0x10000,
     Outline = 0x20000,
+    Reanalyze = 0x40000,
+    Unwind = 0x80000,
+    Catch = 0x100000,
+    Oversized = 0x200000,
 }
 
 /// <summary>
@@ -75,7 +79,7 @@ public readonly record struct FunctionChunk(
 }
 
 /// <summary>Functions and their chunks from the '$ funcs' netnode.</summary>
-public sealed class FunctionTable
+public sealed partial class FunctionTable
 {
     private const NetnodeTag CommentTag = (NetnodeTag)'C';
     private const NetnodeTag RepeatableCommentTag = (NetnodeTag)'R';
@@ -88,13 +92,23 @@ public sealed class FunctionTable
     private readonly NamedNode funcsLookup;
     private readonly Encoding encoding;
     private readonly ulong netDelta;
+    private readonly Func<FlagTable> getFlags;
+    private readonly Func<SegmentTable> getSegments;
+    private readonly bool foldersReadable;
 
-    internal FunctionTable(NetnodeStore store, Encoding encoding, ulong netDelta)
+    internal FunctionTable(NetnodeStore store, Encoding encoding, ulong netDelta, Func<FlagTable> getFlags, Func<SegmentTable> getSegments, bool foldersReadable)
     {
         this.store = store;
         this.encoding = encoding;
         this.netDelta = netDelta;
+        this.getFlags = getFlags;
+        this.getSegments = getSegments;
+        this.foldersReadable = foldersReadable;
         funcsLookup = new NamedNode(store, "$ funcs");
+        funcordsLookup = new NamedNode(store, "$ funcords");
+        treeLookup = new NamedNode(store, "$ dirtree/funcs");
+        vmmLookup = new NamedNode(store, "$ vmm functions");
+        ignoreMicroLookup = new NamedNode(store, "$ ignore micro");
     }
 
     private Netnode funcs => funcsLookup.Get();
