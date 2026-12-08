@@ -11,6 +11,8 @@ internal static class Samples
     public const string M507Snapshot = "m507dll.elf_20260914214343.i64";
     public const string NotepadZstd = "np_z.exe.i64";
 
+    public static string GroundTruthFolder => Path.Combine(WorkFolder, "groundtruth");
+
     public static string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures", name);
 
     /// <summary>Fixture if present, else a sample under the work folder; skips the test when neither exists.</summary>
@@ -23,6 +25,8 @@ internal static class Samples
         [
             Path.Combine(WorkFolder, "samples", name),
             Path.Combine(WorkFolder, "refs/idb-rs/resources/idbs/kernel32", name),
+            Path.Combine(WorkFolder, "refs/idb-rs/resources/idbs", name),
+            Path.Combine(WorkFolder, "refs/python-idb/tests/data", name),
         ];
         foreach (string path in candidates)
         {
