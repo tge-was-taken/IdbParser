@@ -102,7 +102,7 @@ struct TilHeader {
         g_til_flags = format;
     }
     u8 description_len;
-    char description[description_len];
+    char description[description_len];  // the length may count a trailing NUL (ntapi64_win10)
     u8 dependencies_len;
     char dependencies[dependencies_len];  // comma-separated base tils
     TilCompiler compiler;
@@ -194,14 +194,21 @@ bitfield TilTypeByte {
 //   Pointer:  [closure data if flags 3] [TAH attrs] pointee type.
 //   Array:    non-based: dt num_elem; else da num_elem, base; [TAH] element type.
 //   Function: [CM_CC_SPOILED spoil list] cm_t; [TAH] return type; [argloc if
-//             CC special]; unless VoidArg: dt N then N x (type [argloc] [0xFF de flags]).
+//             CC special]; unless VoidArg: dt N then N x ([0xFF de flags] type [argloc]);
+//             the flags precede their argument (ntapi64_win10).
 //   Complex:  dt N; N == 0 -> p_string name (forward ref); N == 0x7FFE -> de N.
-//             struct/union: align = N & 7, members = N >> 3; [SDACL attrs];
-//             members x (type [SDACL attrs]). enum: N members, [TAH] attrs,
-//             then a base byte and de deltas. Typedef: p_string name, or
-//             "#" + de ordinal for references by ordinal.
+//             struct/union: pack = N & 7, members = N >> 3; [SDACL attrs];
+//             members x (type [value repr if attrs 0x200] [SDACL attrs]
+//             [ext bit offset if attrs 0x400]) [ext total size if 0x400].
+//             enum: N members, [TAH] attrs (0x20 = 64-bit), bte byte, then de
+//             deltas (64-bit: low and high de, accumulated separately). Typedef:
+//             p_string name, or "#" + de ordinal for references by ordinal.
 //   Bitfield: dt (width << 1 | unsigned); [TAH].
-//   TAH attributes start with 0xFE; function arg attributes with 0xFF.
+//   TAH attributes start with 0xFE, then the bits 7 per byte (low group first).
+//   SDACL: first byte 11xx000x; code (b0 & 1 | b0 >> 3 & 6) + 1, and code 8 means
+//   the full bits follow as in TAH. Bits 0-3 alignment, bit 4 extended attributes
+//   (dt count, then p_string key + p_string value pairs). Function arg attributes
+//   start with 0xFF.
 struct TilTypeString {
     if (std::mem::read_unsigned($, 1) != 0) {
         TilTypeByte head;
@@ -221,22 +228,31 @@ enum TilStorageClass : u8 {
     Virtual = 7
 };
 
-// One symbol or type record (til_bucket_t entry).
+// One symbol or type record (til_bucket_t entry). Type buckets are sorted by
+// name ignoring case (np_u).
 struct TilTypeEntry {
     u32 flags;  // 0x7FFFFFFF or 0xFFFFFFFF; bit 31 = 64-bit ordinal (format >= 0x12)
-    char name[];
-    if (g_til_format >= 0x12 && (flags & 0x80000000) != 0)
-        u64 ordinal;
-    else
-        u32 ordinal;
-    TilTypeString type;
-    char comment[];
-    TilPStringList field_names;
-    TilPStringList field_comments;
-    TilStorageClass storage_class;
+    if (flags == 0x7FFFFFFE) {
+        // Length-prefixed record (idb-rs ida_reader.rs); no sample has one.
+        u32 size;
+        u8 data[size];
+    } else {
+        char name[];
+        if (g_til_format >= 0x12 && (flags & 0x80000000) != 0)
+            u64 ordinal;
+        else
+            u32 ordinal;
+        TilTypeString type;
+        char comment[];
+        TilPStringList field_names;
+        TilPStringList field_comments;
+        TilStorageClass storage_class;
+    }
 } [[format("format_til_type_entry")]];
 
 fn format_til_type_entry(ref TilTypeEntry e) {
+    if (e.flags == 0x7FFFFFFE)
+        return std::format("length-prefixed, {} bytes", e.size);
     return std::format("#{} {}", e.ordinal, e.name);
 };
 
