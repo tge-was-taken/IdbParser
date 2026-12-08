@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using IdbParser.Database;
 using IdbParser.Id0;
 using IdbParser.Netnodes;
 
@@ -17,10 +18,19 @@ public sealed unsafe class IdbFile : IDisposable
     private readonly List<IDisposable> owners = [];
     private readonly Lock sync = new();
     private ZstandardDecoder? streamDecoder;
+    private uint? streamChecksum;
     private long streamInputPosition;
     private int nextStreamSection;
     private BTree? id0;
     private NetnodeStore? netnodes;
+    private DatabaseInfo? info;
+    private SegmentTable? segments;
+    private FunctionTable? functions;
+    private NameTable? names;
+    private CommentTable? comments;
+    private FlagTable? flags;
+    private EntryPointTable? entryPoints;
+    private ImportTable? imports;
     private bool disposed;
 
     private IdbFile(string path, MappedFile file, IdbHeader header, IdbOpenOptions options)
@@ -97,6 +107,34 @@ public sealed unsafe class IdbFile : IDisposable
         }
     }
 
+    /// <summary>Root node values and idainfo.</summary>
+    public DatabaseInfo Info => GetOrCreate(ref info, () => DatabaseInfo.Read(Netnodes, Segments));
+
+    public SegmentTable Segments => GetOrCreate(ref segments, () => new SegmentTable(Netnodes));
+
+    public FunctionTable Functions => GetOrCreate(ref functions, () => new FunctionTable(Netnodes));
+
+    public NameTable Names => GetOrCreate(ref names, () => new NameTable(Netnodes, GetSection(SectionKind.Nam), Info.NetDelta));
+
+    public CommentTable Comments => GetOrCreate(ref comments, () => new CommentTable(Netnodes, Info.NetDelta));
+
+    /// <summary>Flags per address from ID1 and ID2.</summary>
+    public FlagTable Flags => GetOrCreate(ref flags, () => new FlagTable(GetSection(SectionKind.Id1), GetSection(SectionKind.Id2), Header.WordSize));
+
+    public EntryPointTable EntryPoints => GetOrCreate(ref entryPoints, () => new EntryPointTable(Netnodes));
+
+    public ImportTable Imports => GetOrCreate(ref imports, () => new ImportTable(Netnodes));
+
+    private static T GetOrCreate<T>(ref T? field, Func<T> create)
+        where T : class
+    {
+        var value = Volatile.Read(ref field);
+        if (value is not null)
+            return value;
+        Interlocked.CompareExchange(ref field, create(), null);
+        return field!;
+    }
+
     public void Dispose()
     {
         lock (sync)
@@ -158,10 +196,91 @@ public sealed unsafe class IdbFile : IDisposable
         }
         if (nextStreamSection == IdbHeader.SectionCount)
         {
+            streamChecksum = ReadStreamTrailer(input, inputLength);
             streamDecoder.Dispose();
             streamDecoder = null;
         }
         return sections[(int)kind]!;
+    }
+
+    private uint? ReadStreamTrailer(byte* input, long inputLength)
+    {
+        using var writer = new SectionWriter(SectionKind.Id2, sizeof(uint), options);
+        try
+        {
+            streamInputPosition += Decompressor.Run(
+                new ZstdStreamDecoder(streamDecoder!), input + streamInputPosition, inputLength - streamInputPosition, writer, sizeof(uint));
+        }
+        catch (InvalidDataException)
+        {
+            return null;
+        }
+        using var owner = writer.Complete(out byte* data);
+        return owner is null ? null : System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(new ReadOnlySpan<byte>(data, sizeof(uint)));
+    }
+
+    /// <summary>
+    /// Checks the stored CRC32 values (spec: Container). Header v4 to v6: one result per section,
+    /// over the stored bytes. v910: one result with a null kind for the whole data stream, which
+    /// loads every section. v1 checksums use an unknown algorithm and report Unsupported.
+    /// </summary>
+    public ChecksumResult[] VerifyChecksums()
+    {
+        if (Header.Version == HeaderVersion.V910)
+            return [VerifyStreamChecksum()];
+        var results = new List<ChecksumResult>(IdbHeader.SectionCount);
+        foreach (var info in Header.Sections)
+        {
+            if (!info.IsPresent)
+                continue;
+            if (Header.Version == HeaderVersion.V1)
+            {
+                results.Add(new ChecksumResult(info.Kind, ChecksumStatus.Unsupported, info.Checksum, 0));
+                continue;
+            }
+            var crc = new System.IO.Hashing.Crc32();
+            AppendCrc32(crc, file.Pointer + info.DataOffset, info.StoredLength);
+            uint computed = crc.GetCurrentHashAsUInt32();
+            results.Add(new ChecksumResult(info.Kind, computed == info.Checksum ? ChecksumStatus.Match : ChecksumStatus.Mismatch, info.Checksum, computed));
+        }
+        return [.. results];
+    }
+
+    private ChecksumResult VerifyStreamChecksum()
+    {
+        var hasher = new System.IO.Hashing.Crc32();
+        long total = 0;
+        foreach (var info in Header.Sections)
+        {
+            if (!info.IsPresent)
+                continue;
+            var section = GetSection(info.Kind)!;
+            AppendCrc32(hasher, section.Pointer, section.Length);
+            total += info.Length;
+        }
+        uint crc = hasher.GetCurrentHashAsUInt32();
+        uint? stored;
+        if (Header.StreamCompression == SectionCompression.None)
+        {
+            long at = Header.StreamOffset + total;
+            stored = at + sizeof(uint) <= file.Length
+                ? System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(new ReadOnlySpan<byte>(file.Pointer + at, sizeof(uint)))
+                : null;
+        }
+        else
+        {
+            stored = streamChecksum;
+        }
+        if (stored is null)
+            return new ChecksumResult(null, ChecksumStatus.NotStored, 0, crc);
+        return new ChecksumResult(null, stored == crc ? ChecksumStatus.Match : ChecksumStatus.Mismatch, stored.Value, crc);
+    }
+
+    private static void AppendCrc32(System.IO.Hashing.Crc32 crc, byte* data, long length)
+    {
+        const int Chunk = 1 << 30;
+        for (long done = 0; done < length; done += Chunk)
+            crc.Append(new ReadOnlySpan<byte>(data + done, (int)Math.Min(Chunk, length - done)));
     }
 
     private Section Complete(SectionKind kind, SectionWriter writer)

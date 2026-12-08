@@ -5,6 +5,9 @@
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="System.IO.Hashing" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="IdbParser.Tests" />
   </ItemGroup>
 </Project>

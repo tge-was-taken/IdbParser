@@ -94,3 +94,14 @@ public sealed class IdbHeader
 
     public SectionInfo GetSection(SectionKind kind) => sections[(int)kind];
 }
+
+public enum ChecksumStatus : byte
+{
+    Match,
+    Mismatch,
+    NotStored,
+    Unsupported,
+}
+
+/// <param name="Kind">Section, or null for the whole v910 data stream.</param>
+public readonly record struct ChecksumResult(SectionKind? Kind, ChecksumStatus Status, uint Stored, uint Computed);
