@@ -31,13 +31,15 @@ public readonly ref struct ImportItem(ulong address, ulong ordinal, ReadOnlySpan
 public sealed class ImportTable
 {
     private readonly NetnodeStore store;
-    private readonly Netnode node;
+    private readonly NamedNode nodeLookup;
 
     internal ImportTable(NetnodeStore store)
     {
         this.store = store;
-        store.TryGetNode("$ imports", out node);
+        nodeLookup = new NamedNode(store, "$ imports");
     }
+
+    private Netnode node => nodeLookup.Get();
 
     public bool IsPresent => !node.IsDefault;
 

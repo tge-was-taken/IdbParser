@@ -85,7 +85,7 @@ public sealed class FunctionTable
     private const uint ChainedCommentMarker = 0x01020304;
 
     private readonly NetnodeStore store;
-    private readonly Netnode funcs;
+    private readonly NamedNode funcsLookup;
     private readonly Encoding encoding;
     private readonly ulong netDelta;
 
@@ -94,8 +94,10 @@ public sealed class FunctionTable
         this.store = store;
         this.encoding = encoding;
         this.netDelta = netDelta;
-        store.TryGetNode("$ funcs", out funcs);
+        funcsLookup = new NamedNode(store, "$ funcs");
     }
+
+    private Netnode funcs => funcsLookup.Get();
 
     public bool IsPresent => !funcs.IsDefault;
 
@@ -190,6 +192,21 @@ public sealed class FunctionTable
             return text.ToString();
         }
         return encoding.GetString(CommentTable.TrimText(value));
+    }
+
+    /// <summary>
+    /// Sets the function comment of the function starting at <paramref name="start"/>; null or
+    /// empty deletes it. Text is stored NUL-terminated in the database encoding, at most 1023 bytes.
+    /// </summary>
+    public void SetComment(ulong start, string? text, bool repeatable)
+    {
+        if (!TryGetFunction(start, out _))
+            throw new InvalidOperationException($"no function starts at 0x{start:X}");
+        var tag = repeatable ? RepeatableCommentTag : CommentTag;
+        if (string.IsNullOrEmpty(text))
+            funcs.DeleteSupval(start, tag);
+        else
+            funcs.SetSupval(start, CommentTable.EncodeText(text, encoding), tag);
     }
 
     internal static bool TryParse(ReadOnlySpan<byte> value, int word, out FunctionChunk chunk)

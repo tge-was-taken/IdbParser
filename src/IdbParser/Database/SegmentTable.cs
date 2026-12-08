@@ -57,15 +57,19 @@ public struct SegmentRegisters : IEquatable<SegmentRegisters>
 public sealed class SegmentTable
 {
     private readonly NetnodeStore store;
-    private readonly Netnode segs;
-    private readonly Netnode strings;
+    private readonly NamedNode segsLookup;
+    private readonly NamedNode stringsLookup;
 
     internal SegmentTable(NetnodeStore store)
     {
         this.store = store;
-        store.TryGetNode("$ segs", out segs);
-        store.TryGetNode("$ segstrings", out strings);
+        segsLookup = new NamedNode(store, "$ segs");
+        stringsLookup = new NamedNode(store, "$ segstrings");
     }
+
+    private Netnode segs => segsLookup.Get();
+
+    private Netnode strings => stringsLookup.Get();
 
     public bool IsPresent => !segs.IsDefault;
 

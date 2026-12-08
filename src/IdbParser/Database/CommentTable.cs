@@ -24,12 +24,14 @@ public sealed class CommentTable
     private readonly NetnodeStore store;
     private readonly ulong netDelta;
     private readonly Encoding encoding;
+    private readonly Func<FlagTable> getFlags;
 
-    internal CommentTable(NetnodeStore store, ulong netDelta, Encoding encoding)
+    internal CommentTable(NetnodeStore store, ulong netDelta, Encoding encoding, Func<FlagTable> getFlags)
     {
         this.store = store;
         this.netDelta = netDelta;
         this.encoding = encoding;
+        this.getFlags = getFlags;
     }
 
     public bool TryGetComment(ulong ea, bool repeatable, out ReadOnlySpan<byte> text)
@@ -55,6 +57,75 @@ public sealed class CommentTable
             lines.Add(encoding.GetString(TrimText(line)));
         }
         return [.. lines];
+    }
+
+    /// <summary>
+    /// Sets the regular or repeatable comment of <paramref name="ea"/>; null or empty deletes it.
+    /// Keeps FF_COMM in the flags set exactly when one of the two exists. Text is stored
+    /// NUL-terminated in the database encoding, at most 1023 bytes.
+    /// </summary>
+    public void SetComment(ulong ea, string? text, bool repeatable)
+    {
+        var flags = GetFlagsAt(ea);
+        var node = store.GetNode(ea + netDelta);
+        ulong index = repeatable ? RepeatableIndex : RegularIndex;
+        if (string.IsNullOrEmpty(text))
+            node.DeleteSupval(index);
+        else
+            node.SetSupval(index, EncodeText(text, encoding));
+        bool any = node.TryGetSupval(RegularIndex, out _) || node.TryGetSupval(RepeatableIndex, out _);
+        flags.UpdateFlags(ea, ByteFlags.HasComment, any ? ByteFlags.HasComment : 0);
+    }
+
+    /// <summary>
+    /// Replaces the anterior or posterior lines of <paramref name="ea"/> with <paramref name="lines"/>
+    /// (empty deletes them). Keeps FF_LINE set exactly when the address has extra lines.
+    /// </summary>
+    public void SetExtraLines(ulong ea, bool posterior, ReadOnlySpan<string> lines)
+    {
+        if ((ulong)lines.Length > LineLimit)
+            throw new ArgumentException($"more than {LineLimit} lines", nameof(lines));
+        var encoded = new byte[lines.Length][];
+        for (int i = 0; i < lines.Length; i++)
+            encoded[i] = EncodeText(lines[i], encoding);
+        var flags = GetFlagsAt(ea);
+        var node = store.GetNode(ea + netDelta);
+        ulong first = posterior ? PosteriorIndex : AnteriorIndex;
+        DeleteLines(node, first);
+        for (int i = 0; i < encoded.Length; i++)
+            node.SetSupval(first + (ulong)i, encoded[i]);
+        bool any = HasLines(node, AnteriorIndex) || HasLines(node, PosteriorIndex);
+        flags.UpdateFlags(ea, ByteFlags.HasExtraLines, any ? ByteFlags.HasExtraLines : 0);
+    }
+
+    /// <summary>Text + NUL in <paramref name="encoding"/>; throws past the 1024-byte supval limit.</summary>
+    internal static byte[] EncodeText(string text, Encoding encoding)
+    {
+        int length = encoding.GetByteCount(text);
+        if (length + 1 > Id0Overlay.MaxValueLength)
+            throw new ArgumentException($"text is {length} bytes, the limit is {Id0Overlay.MaxValueLength - 1}", nameof(text));
+        var bytes = new byte[length + 1];
+        encoding.GetBytes(text, bytes);
+        if (Array.IndexOf(bytes, (byte)0, 0, length) >= 0)
+            throw new ArgumentException("text has a NUL character", nameof(text));
+        return bytes;
+    }
+
+    private FlagTable GetFlagsAt(ulong ea)
+    {
+        var flags = getFlags();
+        if (!flags.HasStoredFlags(ea))
+            throw new InvalidOperationException($"no flags stored at 0x{ea:X}");
+        return flags;
+    }
+
+    private static bool HasLines(Netnode node, ulong first) =>
+        node.TryGetNextIndex(NetnodeTag.Sup, first - 1, out ulong index) && index < first + LineLimit;
+
+    private static void DeleteLines(Netnode node, ulong first)
+    {
+        while (node.TryGetNextIndex(NetnodeTag.Sup, first - 1, out ulong index) && index < first + LineLimit)
+            node.DeleteSupval(index);
     }
 
     /// <summary>Every comment and extra line on address nodes, in address order. One pass over the tree.</summary>

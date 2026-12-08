@@ -45,6 +45,8 @@ public sealed class FlagTable
     private readonly Id1Header id1Header;
     private SparseFlags[]? sparse;
     private Id2Layout? id2Layout;
+    private SortedDictionary<ulong, uint>? id1Edits;
+    private MergedRange? merged;
 
     internal FlagTable(Section? id1, Section? id2, int wordSize)
     {
@@ -101,15 +103,82 @@ public sealed class FlagTable
     /// <summary>ID2 entries, sorted by address. Parsed on first use.</summary>
     public ReadOnlySpan<SparseFlags> SparseEntries => sparse ??= ReadSparse(id2, wordSize, out id2Layout);
 
-    /// <summary>Flag words of one ID1 range, one per address.</summary>
+    /// <summary>ID1 flag words were changed since open.</summary>
+    internal bool HasId1Edits => id1Edits is not null;
+
+    /// <summary>ID2 entries were changed since open.</summary>
+    internal bool HasId2Edits { get; private set; }
+
+    /// <summary>
+    /// Flag words of one ID1 range, one per address. After edits inside the range this is a copy
+    /// with the edits applied, kept until the next edit.
+    /// </summary>
     public ReadOnlySpan<uint> GetFlags(in FlagRange range)
     {
         long count = (long)(range.End - range.Start);
         if (count > int.MaxValue / 4)
             throw new InvalidOperationException("range too large for one span");
-        var bytes = id1!.GetSpan(range.Offset, (int)count * 4);
-        return MemoryMarshal.Cast<byte, uint>(bytes);
+        var stored = MemoryMarshal.Cast<byte, uint>(id1!.GetSpan(range.Offset, (int)count * 4));
+        if (id1Edits is null)
+            return stored;
+        var copy = merged;
+        if (copy is not null && copy.Range == range)
+            return copy.Words;
+        uint[]? words = null;
+        foreach (var (ea, flags) in id1Edits)
+        {
+            if (ea < range.Start || ea >= range.End)
+                continue;
+            words ??= stored.ToArray();
+            words[ea - range.Start] = flags;
+        }
+        if (words is null)
+            return stored;
+        merged = new MergedRange(range, words);
+        return words;
     }
+
+    /// <summary>Whether <paramref name="ea"/> has its own flag word: in an ID1 range or an ID2 entry.</summary>
+    internal bool HasStoredFlags(ulong ea)
+    {
+        if (FindRange(ea) >= 0)
+            return true;
+        var entries = SparseEntries;
+        int i = FindLastSparse(entries, ea);
+        return i >= 0 && entries[i].Start == ea;
+    }
+
+    /// <summary>
+    /// Clears then sets bits of the flag word at <paramref name="ea"/> (ID1 or an ID2 entry at that
+    /// address). Throws when the address has no stored flag word.
+    /// </summary>
+    internal void UpdateFlags(ulong ea, uint clear, uint set)
+    {
+        int index = FindRange(ea);
+        if (index >= 0)
+        {
+            uint old = GetFlags(ea);
+            uint value = (old & ~clear) | set;
+            if (value == old)
+                return;
+            id1Edits ??= [];
+            id1Edits[ea] = value;
+            merged = null;
+            return;
+        }
+        var entries = SparseEntries;
+        int i = FindLastSparse(entries, ea);
+        if (i < 0 || entries[i].Start != ea)
+            throw new InvalidOperationException($"no flags stored at 0x{ea:X}");
+        var entry = entries[i];
+        uint updated = (entry.Flags & ~clear) | set;
+        if (updated == entry.Flags)
+            return;
+        sparse![i] = entry with { Flags = updated };
+        HasId2Edits = true;
+    }
+
+    private sealed record MergedRange(FlagRange Range, uint[] Words);
 
     /// <summary>
     /// Flags of one address: ID1 first, then the ID2 entry at the address. An address inside an
@@ -120,6 +189,8 @@ public sealed class FlagTable
         int index = FindRange(ea);
         if (index >= 0)
         {
+            if (id1Edits is not null && id1Edits.TryGetValue(ea, out flags))
+                return true;
             var range = ranges[index];
             flags = BinaryPrimitives.ReadUInt32LittleEndian(id1!.GetSpan(range.Offset + (long)(ea - range.Start) * 4, 4));
             return true;

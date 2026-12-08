@@ -230,11 +230,22 @@ public static class IdbWriter
         || (version == HeaderVersion.V910 ? compression == SectionCompression.Zstd : compression == SectionCompression.Zlib);
 
     private static bool IsVerbatimCopy(IdbFile input, IdbWriteOptions options) => input.Header.Version == HeaderVersion.V910
-        && !options.Reencode && (options.Compression ?? input.Header.StreamCompression) == input.Header.StreamCompression && !MustRebuildId0(input, options);
+        && !options.Reencode && (options.Compression ?? input.Header.StreamCompression) == input.Header.StreamCompression
+        && !MustRebuildId0(input, options) && !HasEdits(input);
 
     private static bool IsSectionCopy(IdbFile input, in SectionInfo info, IdbWriteOptions options) =>
         !options.Reencode && (options.Compression ?? info.Compression) == info.Compression
-        && !(info.Kind == SectionKind.Id0 && MustRebuildId0(input, options));
+        && !(info.Kind == SectionKind.Id0 && MustRebuildId0(input, options)) && !input.HasEdits(info.Kind);
+
+    private static bool HasEdits(IdbFile input)
+    {
+        foreach (var kind in Enum.GetValues<SectionKind>())
+        {
+            if (input.HasEdits(kind))
+                return true;
+        }
+        return false;
+    }
 
     // Sections the steps read decoded; they are loaded before the steps start, so no step decompresses.
     private static SectionMask GetDecodedSections(IdbFile input, IdbWriteOptions options)
@@ -385,7 +396,7 @@ public static class IdbWriter
         var section = input.GetSection(kind)!;
         if (kind == SectionKind.Id0 && MustRebuildId0(input, options))
             return Id0Writer.GetRebuildSteps(input.Id0, output);
-        if (!options.Reencode)
+        if (!options.Reencode && !input.HasEdits(kind))
             return CopySection(section, output);
         return kind switch
         {
@@ -424,13 +435,17 @@ public static class IdbWriter
     private static IEnumerable<double> WriteNam(IdbFile input, IBufferWriter<byte> output)
     {
         var names = input.Names;
-        var writer = new NamWriter(output, input.Header.WordSize, names.Header, names.Count);
+        long total = names.Count;
+        var writer = new NamWriter(output, input.Header.WordSize, names.Header, total);
         var batch = new ulong[512];
-        for (long start = 0; start < names.Count; start += NameChunk)
+        long done = 0;
+        ulong next = 0;
+        // A ref struct enumerator cannot live across yields, so each step starts after the last address.
+        while (done < total)
         {
-            long count = Math.Min(NameChunk, names.Count - start);
+            long end = Math.Min(done + NameChunk, total);
             int n = 0;
-            foreach (ulong address in names.EnumerateAddresses(start, count))
+            foreach (ulong address in names.EnumerateAddresses(next))
             {
                 batch[n++] = address;
                 if (n == batch.Length)
@@ -438,9 +453,14 @@ public static class IdbWriter
                     writer.WriteAddresses(batch);
                     n = 0;
                 }
+                next = address + 1;
+                if (++done == end)
+                    break;
             }
             writer.WriteAddresses(batch.AsSpan(0, n));
-            yield return (double)(start + count) / names.Count;
+            if (done < end)
+                throw new InvalidOperationException("NAM list ended early");
+            yield return (double)done / total;
         }
         writer.Finish();
     }

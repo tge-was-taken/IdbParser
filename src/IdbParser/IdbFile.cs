@@ -27,7 +27,7 @@ public sealed unsafe partial class IdbFile : IDisposable
     private int nextStreamSection;
     private BTree? id0;
     private NetnodeStore? netnodes;
-    private DatabaseInfo? info;
+    private InfoSnapshot? info;
     private SegmentTable? segments;
     private FunctionTable? functions;
     private NameTable? names;
@@ -255,16 +255,28 @@ public sealed unsafe partial class IdbFile : IDisposable
         }
     }
 
-    /// <summary>Root node values and idainfo.</summary>
-    public DatabaseInfo Info => GetOrCreate(ref info, () => DatabaseInfo.Read(Netnodes, Segments));
+    /// <summary>Root node values and idainfo, read again after ID0 edits.</summary>
+    public DatabaseInfo Info
+    {
+        get
+        {
+            int version = Netnodes.ChangeVersion;
+            var current = Volatile.Read(ref info);
+            if (current is not null && current.Version == version)
+                return current.Value;
+            var value = DatabaseInfo.Read(Netnodes, Segments);
+            Volatile.Write(ref info, new InfoSnapshot(value, version));
+            return value;
+        }
+    }
 
     public SegmentTable Segments => GetOrCreate(ref segments, () => new SegmentTable(Netnodes));
 
     public FunctionTable Functions => GetOrCreate(ref functions, () => new FunctionTable(Netnodes, Info.TextEncoding, Info.NetDelta));
 
-    public NameTable Names => GetOrCreate(ref names, () => new NameTable(Netnodes, GetSection(SectionKind.Nam), Info.NetDelta));
+    public NameTable Names => GetOrCreate(ref names, () => new NameTable(Netnodes, GetSection(SectionKind.Nam), Info.NetDelta, () => Flags));
 
-    public CommentTable Comments => GetOrCreate(ref comments, () => new CommentTable(Netnodes, Info.NetDelta, Info.TextEncoding));
+    public CommentTable Comments => GetOrCreate(ref comments, () => new CommentTable(Netnodes, Info.NetDelta, Info.TextEncoding, () => Flags));
 
     /// <summary>Flags per address from ID1 and ID2.</summary>
     public FlagTable Flags => GetOrCreate(ref flags, () => new FlagTable(GetSection(SectionKind.Id1), GetSection(SectionKind.Id2), Header.WordSize));
@@ -296,6 +308,18 @@ public sealed unsafe partial class IdbFile : IDisposable
             return localTypes;
         }
     }
+
+    /// <summary>Whether typed edits changed the section, so a writer must encode it instead of copying.</summary>
+    internal bool HasEdits(SectionKind kind) => kind switch
+    {
+        SectionKind.Id0 => Volatile.Read(ref id0)?.Overlay is { Count: > 0 },
+        SectionKind.Id1 => Volatile.Read(ref flags)?.HasId1Edits == true,
+        SectionKind.Id2 => Volatile.Read(ref flags)?.HasId2Edits == true,
+        SectionKind.Nam => Volatile.Read(ref names)?.HasEdits == true,
+        _ => false,
+    };
+
+    private sealed record InfoSnapshot(DatabaseInfo Value, int Version);
 
     private static T GetOrCreate<T>(ref T? field, Func<T> create)
         where T : class

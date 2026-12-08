@@ -478,6 +478,25 @@ is the string.
 | Additional flags (aflags) | A 8 | [sdk nalt.hpp], V:np_u |
 | Type of an address | S 0x3000 type string, S 0x3001 field names | [sdk nalt.hpp], V:np_u |
 
+Comments, repeatable comments, extra lines and function comments are stored
+with a trailing NUL; function comments keep `\n` inside one value (I:np_u, IDA
+`set_cmt`, `update_extra_cmt`, `set_func_cmt` then save).
+
+Name and comment state across sections (V:all 54 for the invariants, I:np_u for
+what IDA 9.3 writes on `set_name`, `set_cmt`, `update_extra_cmt`; the edited ID1,
+NAM, ID2 and every name/comment record equal idbparser's typed edits byte for byte):
+
+| Fact | Src |
+|---|---|
+| FF_COMM (0x800) is set exactly when S 0 or S 1 exists; FF_LINE (0x2000) exactly when an S 1000+n or 2000+n line exists | V:all 9 samples/, I:np_u |
+| NAM lists the names shown in IDA's names list. Names set with SN_NOLIST have the `N` records but no NAM entry (np_u `ADVAPI32.dll_dint`, Devil4 import stubs); renaming one with `set_name` adds it to NAM | V:np_u, Devil4, I:np_u |
+| FF_NAME (0x4000) is set on every address with a name; a few addresses have it without one (local names, aflags 0x4000) | V:all, [sdk nalt.hpp] AFL_LNAME |
+| Set name: FF_NAME set, FF_LABL (0x8000) cleared. Delete name: FF_NAME cleared, FF_LABL set when the address has xrefs (0x1000) or starts a function, else cleared | I:np_u (dummy, plain data, plain code, function without xrefs, data without xrefs) |
+| FF_REF implies FF_LABL on heads without a name (exceptions only in kernel32 v5-v7.6, default.exe, SLUS: 1 to 85 each) | V:all 54 |
+| Long names get id = highest + 1 (np_u: 2), `N` value `00` + BE id, blob at `S id*256` of node 0xFF..00 | I:np_u |
+| No aflags change on rename/delete | I:np_u |
+| `$ dirtree/names` (IDA 7.5+ names folder tree) blob at S 0: for np_u `01 00 00 00 04`, dw count, count x ea delta (two dd), then `00` and the count again (meaning of the 04, 00 and repeat unknown); root entries are the NAM addresses. IDA does not sync it with NAM on load (stale entries show as empty paths, new names are missing), but rebuilds it from the names when the node is missing | I:np_u |
+
 Text encoding: comment strings are UTF-8 in databases with idainfo version 700
 and later. Older databases store them in the OEM code page of the machine that
 wrote them; IDA 9.3 shows byte 0xCD of kernel32-v5.0 (idainfo 480) comment

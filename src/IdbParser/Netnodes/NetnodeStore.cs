@@ -82,6 +82,9 @@ public sealed class NetnodeStore
         }
     }
 
+    /// <summary>Changes whenever an ID0 edit is made; tables use it to look up cached nodes again.</summary>
+    internal int ChangeVersion => Tree.Overlay?.Version ?? 0;
+
     public bool TryGetNode(string name, out Netnode node)
     {
         bool found = TryGetNodeId(name, out ulong id);

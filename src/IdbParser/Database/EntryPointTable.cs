@@ -28,14 +28,16 @@ public sealed class EntryPointTable
     internal const NetnodeTag ForwarderTag = (NetnodeTag)'F';
     private const NetnodeTag OrderTag = (NetnodeTag)'I';
 
-    private readonly Netnode node;
+    private readonly NamedNode nodeLookup;
     private readonly ulong countIndex;
 
     internal EntryPointTable(NetnodeStore store)
     {
-        store.TryGetNode("$ entry points", out node);
+        nodeLookup = new NamedNode(store, "$ entry points");
         countIndex = store.WordMask;
     }
+
+    private Netnode node => nodeLookup.Get();
 
     public bool IsPresent => !node.IsDefault;
 

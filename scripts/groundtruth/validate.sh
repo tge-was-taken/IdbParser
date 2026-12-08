@@ -1,6 +1,8 @@
 #!/bin/sh
 # Usage: validate.sh <database> <name> <variant> [idbdump --write options]. Variant "orig" copies
 # the input as the reference; others write it with idbdump, export a copy in idat, diff vs orig.
+# With "--edit FILE" among the options the reference is IDA's export after applying the same
+# edits itself (ida-edit.sh), and the result also names the files that differ from orig.
 set -eu
 db=$1
 name=$2
@@ -13,6 +15,12 @@ idat="/mnt/c/Program Files/IDA Professional 9.3/idat.exe"
 wintemp=${IDBPARSER_WINTEMP:-/path/to/windows-temp}/idbval-$name-$variant
 dir=$work/ida-validate/$name/$variant
 ext=${db##*.}
+edits=
+prev=
+for a in "$@"; do
+    [ "$prev" = --edit ] && edits=$a
+    prev=$a
+done
 mkdir -p "$dir"
 rm -rf "$dir/export" "$wintemp"
 mkdir -p "$dir/export" "$wintemp"
@@ -46,17 +54,24 @@ problems=$(grep -inE 'corrupt|repair|damag|inconsist|checksum|crc|bad |broken|wr
 export.py: $(tail -1 "$dir/export/error.txt")"
 
 ref=$work/ida-validate/$name/orig/export
+changed=
+if [ -n "$edits" ]; then
+    "$repo/scripts/groundtruth/ida-edit.sh" "$db" "$edits" "$dir/ida" > "$dir/ida-edit.txt" 2>&1 || problems="$problems
+ida-edit: $(tail -1 "$dir/ida-edit.txt")"
+    [ -f "$ref/info.json" ] && changed=$(diff -rq "$ref" "$dir/export" | sed 's|.*/||; s| differ||' | tr '\n' ' ' || true)
+    ref=$dir/ida/export
+fi
 if [ "$variant" = orig ]; then
     diffs=reference
 elif [ -f "$ref/info.json" ]; then
-    diffs=$(diff -rq "$ref" "$dir/export" | sed 's|.*/||; s| differ||' | tr '\n' ' ' || true)
+    diffs=$(diff -rq -x edits.json "$ref" "$dir/export" | sed 's|.*/||; s| differ||' | tr '\n' ' ' || true)
     [ -z "$diffs" ] && diffs=same
 else
     diffs="no reference (run variant orig first)"
 fi
 
 {
-    echo "name=$name variant=$variant exit=$code export=$diffs"
+    echo "name=$name variant=$variant exit=$code export=$diffs${edits:+ edited=$changed}"
     [ -n "$problems" ] && echo "log: $problems"
 } | tee "$dir/result.txt"
 [ "$code" = 0 ] && [ -z "$problems" ] && { [ "$diffs" = same ] || [ "$diffs" = reference ]; }

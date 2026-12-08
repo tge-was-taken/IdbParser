@@ -1,5 +1,7 @@
 # Exports what IDA reports about the open database as JSON, for comparison with idbparser.
-# Run: idat -A -a -S"export.py <out_dir>" <copy of database>. Exits without saving.
+# Run: idat -A -a -S"export.py <out_dir> [edits]" <copy of database>. Exits without saving.
+# With an edit script (edits.py format) the edits are applied first; with a third argument the
+# edited database is saved there.
 # Autoanalysis stays off so upgraded databases are exported as stored, not reanalysed.
 # "cmt"/"rcmt" include comments IDA generates; "scmt"/"srcmt" are the stored ones.
 import json
@@ -7,6 +9,7 @@ import os
 import zlib
 
 import ida_bytes
+import ida_dirtree
 import ida_entry
 import ida_funcs
 import ida_ida
@@ -20,6 +23,11 @@ import ida_segment
 import ida_typeinf
 import idautils
 import idc
+import ida_loader
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import edits
 
 BADADDR = ida_idaapi.BADADDR
 
@@ -101,6 +109,21 @@ def export_functions():
 
 def export_names():
     return [[ea, name] for ea, name in idautils.Names()]
+
+
+def export_name_tree():
+    """Paths in the names folder tree (IDA 7.5+); IDA updates it on every name change."""
+    tree = ida_dirtree.get_std_dirtree(ida_dirtree.DIRTREE_NAMES)
+    out = []
+
+    class Visitor(ida_dirtree.dirtree_visitor_t):
+        def visit(self, cursor, entry):
+            out.append(tree.get_abspath(cursor))
+            return 0
+
+    if tree:
+        tree.traverse(Visitor())
+    return sorted(out)
 
 
 def extra_lines(ea, base):
@@ -202,10 +225,15 @@ def export_local_types():
 def main():
     out_dir = idc.ARGV[1]
     os.makedirs(out_dir, exist_ok=True)
+    if len(idc.ARGV) > 2:
+        write(out_dir, "edits", edits.apply(idc.ARGV[2]))
+        if len(idc.ARGV) > 3:
+            ida_loader.save_database(idc.ARGV[3], 0)
     write(out_dir, "info", export_info())
     write(out_dir, "segments", export_segments())
     write(out_dir, "functions", export_functions())
     write(out_dir, "names", export_names())
+    write(out_dir, "nametree", export_name_tree())
     comments, flags = export_comments_and_flags()
     write(out_dir, "comments", comments)
     write(out_dir, "flags", flags)

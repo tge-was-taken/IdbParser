@@ -38,6 +38,9 @@ internal sealed record DumpOptions(string Path, DumpCommand Command, string? Arg
 
     public bool ShowProgress { get; init; }
 
+    /// <summary>Edit script applied after open, before the command.</summary>
+    public string? EditScript { get; init; }
+
     public CancellationToken Cancel { get; init; }
 }
 
@@ -90,6 +93,7 @@ internal static class DumpTool
           --reencode        with --write: encode every section from the decoded tables
           --rebuild-id0     with --write: write ID0 as a new packed B-tree
           --compress KIND   with --write: none, zlib (v6) or zstd (v910); default keeps the input's
+          --edit FILE       apply an edit script first (names, comments; see scripts/groundtruth/edits.py)
           --progress        print progress of decompression, writes, checksums and page walks to stderr
         Ctrl+C cancels; a cancelled --write leaves no output file.
         """;
@@ -126,6 +130,8 @@ internal static class DumpTool
                 return 0;
             }
             using var idb = await IdbFile.OpenAsync(options.Path, new IdbOpenOptions { TempDirectory = options.TempDirectory }, progress, options.Cancel).ConfigureAwait(false);
+            if (options.EditScript is not null)
+                Console.Error.WriteLine($"applied {EditScript.Apply(idb, options.EditScript)} edits");
             switch (options.Command)
             {
                 case DumpCommand.Summary:
@@ -171,7 +177,7 @@ internal static class DumpTool
             Console.Error.WriteLine($"{options.Path}: cancelled");
             return CancelledExitCode;
         }
-        catch (Exception e) when (e is InvalidDataException or NotSupportedException or IOException)
+        catch (Exception e) when (e is InvalidDataException or NotSupportedException or IOException or InvalidOperationException or ArgumentException)
         {
             output.Flush();
             Console.Error.WriteLine($"{options.Path}: {e.Message}");
@@ -198,6 +204,7 @@ internal static class DumpTool
         string? tilFolder = null;
         var write = new IdbWriteOptions();
         bool showProgress = false;
+        string? editScript = null;
         for (int i = 1; i < args.Length; i++)
         {
             switch (args[i])
@@ -300,11 +307,14 @@ internal static class DumpTool
                 case "--progress":
                     showProgress = true;
                     break;
+                case "--edit" when i + 1 < args.Length:
+                    editScript = args[++i];
+                    break;
                 default:
                     return null;
             }
         }
-        return new DumpOptions(path, command, argument, limit, temp, tilFolder) { Write = write, ShowProgress = showProgress };
+        return new DumpOptions(path, command, argument, limit, temp, tilFolder) { Write = write, ShowProgress = showProgress, EditScript = editScript };
     }
 
     private static void PrintSummary(IdbFile idb, TextWriter output, IProgress<IdbProgress>? progress, CancellationToken cancel)

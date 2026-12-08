@@ -31,18 +31,28 @@ public sealed class NameTable
     private const int VaStarPageSize = 0x2000;
     internal const uint VaStarMagic = 0x002A4156;
 
+    // aflags bit: the address also has a local name, so FF_NAME stays when the global name goes.
+    private const ulong LocalNameFlag = 0x4000;
+    private const ulong AflagsIndex = 8;
+    private const string NameTreeNode = "$ dirtree/names";
+
     private readonly NetnodeStore store;
     private readonly Section? nam;
     private readonly ulong netDelta;
+    private readonly Func<FlagTable> getFlags;
     private readonly long dataOffset;
     private readonly long count;
     private readonly NamHeader header;
+    private SortedSet<ulong>? added;
+    private SortedSet<ulong>? removed;
+    private ListEdits? listEdits;
 
-    internal NameTable(NetnodeStore store, Section? nam, ulong netDelta)
+    internal NameTable(NetnodeStore store, Section? nam, ulong netDelta, Func<FlagTable> getFlags)
     {
         this.store = store;
         this.nam = nam;
         this.netDelta = netDelta;
+        this.getFlags = getFlags;
         if (nam is not null)
         {
             header = ReadHeader(nam, store.WordSize);
@@ -56,15 +66,34 @@ public sealed class NameTable
     /// <summary>Header fields as stored; default when the database has no NAM section.</summary>
     public NamHeader Header => header;
 
-    /// <summary>Number of named addresses in the NAM section.</summary>
-    public long Count => count;
+    /// <summary>Number of named addresses in the NAM list, edits included.</summary>
+    public long Count => count + (added?.Count ?? 0) - (removed?.Count ?? 0);
 
-    /// <summary>Named addresses from the NAM section, ascending.</summary>
-    public NamedAddressEnumerator EnumerateAddresses() => new(nam, dataOffset, count, store.WordSize);
+    /// <summary>The NAM list was changed since open.</summary>
+    internal bool HasEdits => added is not null;
 
-    /// <summary>Addresses <paramref name="start"/> to <paramref name="start"/> + <paramref name="length"/> - 1 in NAM order.</summary>
-    internal NamedAddressEnumerator EnumerateAddresses(long start, long length) =>
-        new(nam, dataOffset + start * store.WordSize, Math.Min(length, count - start), store.WordSize);
+    /// <summary>Named addresses of the NAM list (names shown in IDA's names list), ascending, edits included.</summary>
+    public NamedAddressEnumerator EnumerateAddresses() => EnumerateAddresses(0);
+
+    /// <summary>Listed addresses from <paramref name="first"/> on.</summary>
+    internal NamedAddressEnumerator EnumerateAddresses(ulong first)
+    {
+        long start = first == 0 ? 0 : FindStored(first, out _);
+        int word = store.WordSize;
+        var edits = GetListEdits();
+        return new(nam, dataOffset + start * word, count - start, word, edits?.Added, edits?.Removed, first);
+    }
+
+    /// <summary>Whether <paramref name="ea"/> is in the NAM list.</summary>
+    public bool IsListed(ulong ea)
+    {
+        if (added is not null && added.Contains(ea))
+            return true;
+        if (removed is not null && removed.Contains(ea))
+            return false;
+        FindStored(ea, out bool found);
+        return found;
+    }
 
     /// <summary>(address, name) for each NAM address.</summary>
     public NameEnumerator GetEnumerator() => new(this, EnumerateAddresses());
@@ -81,6 +110,103 @@ public sealed class NameTable
         ea = id - netDelta;
         return found && id < store.InternalNodeBase;
     }
+
+    /// <summary>
+    /// Sets the name of <paramref name="ea"/> (a user name in IDA's terms) and lists it in NAM.
+    /// Sets FF_NAME and clears FF_LABL in the flags. Names over 511 bytes are stored as long names.
+    /// A change to the NAM list deletes `$ dirtree/names`; IDA rebuilds that folder tree on load,
+    /// so user folders in the names view are lost. Throws when the name is used by another address or <paramref name="ea"/> has no flags or is
+    /// a tail byte.
+    /// </summary>
+    public void SetName(ulong ea, ReadOnlySpan<byte> name)
+    {
+        if (name.IsEmpty || name.Contains((byte)0))
+            throw new ArgumentException("name is empty or has a NUL byte", nameof(name));
+        var flags = getFlags();
+        if (!flags.TryGetFlags(ea, out uint current) || ByteFlags.IsTail(current))
+            throw new InvalidOperationException($"0x{ea:X} is not an item head");
+        store.GetNode(ea + netDelta).SetName(name);
+        flags.UpdateFlags(ea, ByteFlags.HasDummyName, ByteFlags.HasName);
+        SetListed(ea, true);
+    }
+
+    public void SetName(ulong ea, string name) => SetName(ea, Encoding.UTF8.GetBytes(name));
+
+    /// <summary>
+    /// Deletes the name of <paramref name="ea"/> and its NAM entry. FF_NAME stays when the address
+    /// has a local name; FF_LABL (dummy name) is set when it has xrefs or starts a function.
+    /// Returns false when there was no name.
+    /// </summary>
+    public bool DeleteName(ulong ea)
+    {
+        var node = store.GetNode(ea + netDelta);
+        if (!node.TryGetName(out _))
+            return false;
+        node.DeleteName();
+        var flags = getFlags();
+        if (flags.TryGetFlags(ea, out uint current))
+        {
+            uint clear = ByteFlags.HasName | ByteFlags.HasDummyName;
+            if ((node.GetAltval(AflagsIndex) & LocalNameFlag) != 0)
+                clear &= ~ByteFlags.HasName;
+            bool dummy = (current & ByteFlags.HasXrefs) != 0 || (ByteFlags.IsCode(current) && (current & ByteFlags.FunctionStart) != 0);
+            flags.UpdateFlags(ea, clear, dummy ? ByteFlags.HasDummyName : 0);
+        }
+        SetListed(ea, false);
+        return true;
+    }
+
+    private void SetListed(ulong ea, bool listed)
+    {
+        if (IsListed(ea) == listed)
+            return;
+        // IDA does not sync its names folder tree with NAM on load, but rebuilds it when the node is missing.
+        if (store.TryGetNode(NameTreeNode, out var tree))
+            tree.Delete();
+        FindStored(ea, out bool stored);
+        added ??= [];
+        removed ??= [];
+        if (listed == stored)
+        {
+            added.Remove(ea);
+            removed.Remove(ea);
+        }
+        else if (listed)
+        {
+            added.Add(ea);
+        }
+        else
+        {
+            removed.Add(ea);
+        }
+        listEdits = null;
+    }
+
+    private ListEdits? GetListEdits()
+    {
+        if (added is null)
+            return null;
+        return listEdits ??= new ListEdits([.. added], [.. removed!]);
+    }
+
+    // Index of the first stored address >= ea.
+    private long FindStored(ulong ea, out bool found)
+    {
+        int word = store.WordSize;
+        long lo = 0, hi = count - 1;
+        while (lo <= hi)
+        {
+            long mid = (lo + hi) >>> 1;
+            if (ReadWord(nam!.GetSpan(dataOffset + mid * word, word), word) < ea)
+                lo = mid + 1;
+            else
+                hi = mid - 1;
+        }
+        found = lo < count && ReadWord(nam!.GetSpan(dataOffset + lo * word, word), word) == ea;
+        return lo;
+    }
+
+    private sealed record ListEdits(ulong[] Added, ulong[] Removed);
 
     // VA*: magic, u32 3, u32 0/1, u32 0x800, word page count, u32 0, word count; data at 0x2000.
     // Va0..Va4: magic, u16 1, word page count, u16 0, word count, u32 page size; data at page size.
@@ -137,15 +263,34 @@ public ref struct NamedAddressEnumerator
     private readonly long offset;
     private readonly long count;
     private readonly int word;
+    private readonly ulong[]? added;
+    private readonly ulong[]? removed;
     private ReadOnlySpan<byte> batch;
     private long next;
+    private int nextAdded;
+    private int nextRemoved;
+    private bool hasStored;
+    private ulong stored;
 
-    internal NamedAddressEnumerator(Section? nam, long offset, long count, int word)
+    internal NamedAddressEnumerator(Section? nam, long offset, long count, int word, ulong[]? added, ulong[]? removed, ulong first)
     {
         this.nam = nam;
         this.offset = offset;
         this.count = count;
         this.word = word;
+        this.added = added;
+        this.removed = removed;
+        if (added is not null && first != 0)
+        {
+            nextAdded = LowerBound(added, first);
+            nextRemoved = LowerBound(removed!, first);
+        }
+    }
+
+    private static int LowerBound(ulong[] values, ulong value)
+    {
+        int index = Array.BinarySearch(values, value);
+        return index >= 0 ? index : ~index;
     }
 
     public readonly NamedAddressEnumerator GetEnumerator() => this;
@@ -154,14 +299,55 @@ public ref struct NamedAddressEnumerator
 
     public bool MoveNext()
     {
-        if (next >= count)
+        if (added is null)
+        {
+            if (!TryReadStored(out ulong value))
+                return false;
+            Current = value;
+            return true;
+        }
+        if (!hasStored)
+            hasStored = TryReadListed(out stored);
+        bool hasAdded = nextAdded < added.Length;
+        if (!hasStored && !hasAdded)
             return false;
+        if (hasAdded && (!hasStored || added[nextAdded] < stored))
+        {
+            Current = added[nextAdded++];
+            return true;
+        }
+        Current = stored;
+        hasStored = false;
+        return true;
+    }
+
+    // Next stored address that is not removed.
+    private bool TryReadListed(out ulong value)
+    {
+        while (TryReadStored(out value))
+        {
+            while (nextRemoved < removed!.Length && removed[nextRemoved] < value)
+                nextRemoved++;
+            if (nextRemoved < removed.Length && removed[nextRemoved] == value)
+                continue;
+            return true;
+        }
+        return false;
+    }
+
+    private bool TryReadStored(out ulong value)
+    {
+        if (next >= count)
+        {
+            value = 0;
+            return false;
+        }
         if (batch.IsEmpty)
         {
             long n = Math.Min(Batch, count - next);
             batch = nam!.GetSpan(offset + next * word, (int)n * word);
         }
-        Current = NameTable.ReadWord(batch, word);
+        value = NameTable.ReadWord(batch, word);
         batch = batch[word..];
         next++;
         return true;
