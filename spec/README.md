@@ -168,6 +168,8 @@ header descriptor, then 3-byte block headers with size and last-block bit)
 (V:np_z, kernel32-v6.6-migr-v9.1, y0da-new-v8.3-migr-v9.1). A compressed
 file has no random access: reaching TIL or ID2 means decompressing everything
 before it ([rs]).
+Absent sections hold no stream bytes, so the CRC follows the last present
+section even when later slots are empty (V:kernel32-v6.6-migr-v9.1, no id2).
 
 ### Section magics
 
@@ -853,6 +855,22 @@ Every symbol and type entry of the 54 database TILs and the 129 IDA 9.3 stock
 TILs (11.7M entries) decodes with the type string, field names and field
 comments consumed to their last byte; the entries fill each bucket exactly and
 no TIL has bytes after the last bucket (V:all, TilLosslessTests).
+
+Encoding rules that reproduce every one of those entries byte for byte
+(V:all, TilEncoderTests):
+
+| Item | Form IDA writes | Src |
+|---|---|---|
+| dt | shortest form | V:all |
+| de | shortest form; the last byte always has bit 6 set (`40` = 0, `48` = 8), so no byte is 0 | V:all |
+| da (based array) | count below 2^14 with base 0: one or two 7-bit groups with bit 7 set. Otherwise four groups of base >> 4, then `0x80 \| (count >> 28 & 7) << 4 \| base & 0xF`, then four count groups (`80 80 80 80 80 80 82 80 80` = 32768, base 0) | V:gnuunx64 `crypt_data`, mssdk, Devil4 `sDevil4Main` |
+| struct or union with no members | dt 0x7FFE escape and de N, even when N holds a pack value (`0D FF FF 41`) | V:mssdk_win10 `_USBPM_CLIENT_CONFIG_EXTRA_INFO` |
+| SDACL | short byte for bits 1 to 7, else `F1` and the full bits | V:all |
+| ext value | 0x400 for all ones, 0x200 for 0xFFFFFFFF, else the mask of non-zero bytes, inverted (0x100) only when that stores fewer bytes | V:all |
+| enum deltas | 32-bit differences of the unmasked running value: a delta may carry bits above the storage size (w16os2 `MACRO_DMERR_PANEL`, 2-byte enum, delta 0xFFFF....) | V:w16os2, 334 stock types |
+| spoiled prefix | `A0 + n` with n registers when the spoiled bit is set, then `AF` with bfa: the attribute bits >> 1 when they fit in bits 1 to 5, else bfa 0x80 and a de | V:all |
+| field names, comments | one p_string per member or argument in decode order; trailing empty strings are sometimes stored (88 stock entries) and sometimes not | V:all |
+| field comments starting with a byte below 0x20 | tagged values, not text (`05 33 2E`) | V:madame `aes_key_st`, FlawedGrace |
 
 #### IDA output observed
 
