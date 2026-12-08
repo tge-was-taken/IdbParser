@@ -232,6 +232,9 @@ public sealed unsafe class IdbFile : IDisposable
             }
             nextStreamSection++;
         }
+        // Absent sections after the last present one hold no bytes; the trailer follows.
+        while (nextStreamSection < IdbHeader.SectionCount && !Header.GetSection((SectionKind)nextStreamSection).IsPresent)
+            nextStreamSection++;
         if (nextStreamSection == IdbHeader.SectionCount)
         {
             streamChecksum = ReadStreamTrailer(input, inputLength);

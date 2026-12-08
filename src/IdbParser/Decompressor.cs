@@ -64,7 +64,8 @@ internal static unsafe class Decompressor
                     }
                     break;
                 case OperationStatus.NeedMoreData:
-                    if (pos >= sourceLength)
+                    // The decoder may hold the last output bytes after taking all input.
+                    if (pos >= sourceLength && (expected < 0 || produced < expected))
                         throw new InvalidDataException($"compressed stream truncated after {produced} bytes");
                     break;
                 case OperationStatus.InvalidData:
