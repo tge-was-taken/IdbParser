@@ -11,13 +11,16 @@ namespace IdbParser;
 /// compressed sections are decompressed on first use. Not thread safe for disposal; section,
 /// B-tree and netnode reads are safe from several threads.
 /// </summary>
-public sealed unsafe class IdbFile : IDisposable
+public sealed unsafe partial class IdbFile : IDisposable
 {
+    private const int SpoolChunk = 1 << 20;
+    private const int ChecksumChunk = 1 << 24;
+
     private readonly MappedFile file;
     private readonly IdbOpenOptions options;
     private readonly Section?[] sections = new Section?[IdbHeader.SectionCount];
     private readonly List<IDisposable> owners = [];
-    private readonly Lock sync = new();
+    private readonly SemaphoreSlim loadLock = new(1, 1);
     private ZstandardDecoder? streamDecoder;
     private uint? streamChecksum;
     private long streamInputPosition;
@@ -36,25 +39,68 @@ public sealed unsafe class IdbFile : IDisposable
     private FileRegion[]? layout;
     private bool disposed;
 
-    private IdbFile(string path, MappedFile file, IdbHeader header, IdbOpenOptions options)
+    private IdbFile(string path, MappedFile file, IdbHeader header, IdbOpenOptions options, bool isSpooled)
     {
         Path = path;
         this.file = file;
         Header = header;
         this.options = options;
+        IsSpooled = isSpooled;
     }
 
+    /// <summary>The database path; for a stream input copied to a temporary file, that file's name.</summary>
     public string Path { get; }
+
+    /// <summary>Set when the input was a stream copied to a temporary file.</summary>
+    internal bool IsSpooled { get; }
     public IdbHeader Header { get; }
     public long FileLength => file.Length;
 
-    public static IdbFile Open(string path, IdbOpenOptions? options = null)
+    /// <summary>Maps the file. Compressed sections are decompressed on first use, or by <see cref="LoadSections"/>.</summary>
+    public static IdbFile Open(string path, IdbOpenOptions? options = null) =>
+        Create(path, MappedFile.Open(path), options, isSpooled: false);
+
+    /// <summary>
+    /// Opens a database from a stream. A <see cref="FileStream"/> is mapped and must stay open until
+    /// the database is disposed; other streams are copied to a temporary file from their position.
+    /// </summary>
+    public static IdbFile Open(Stream stream, IdbOpenOptions? options = null, IProgress<IdbProgress>? progress = null, CancellationToken cancellationToken = default)
     {
-        var mapped = MappedFile.Open(path);
+        options ??= IdbOpenOptions.Default;
+        if (stream is FileStream { CanSeek: true, CanRead: true } fileStream)
+            return Create(fileStream.Name, MappedFile.Open(fileStream, leaveOpen: true), options, isSpooled: false);
+        var spool = SectionWriter.CreateTempFile(options.TempDirectory, "idb", asynchronous: false);
+        try
+        {
+            var buffer = new byte[SpoolChunk];
+            var reporter = new ProgressReporter(progress, IdbStage.Spool, GetRemaining(stream));
+            long done = 0;
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                int n = stream.Read(buffer);
+                if (n == 0)
+                    break;
+                RandomAccess.Write(spool.SafeFileHandle, buffer.AsSpan(0, n), done);
+                done += n;
+                reporter.Report(done);
+            }
+            reporter.Finish();
+        }
+        catch
+        {
+            spool.Dispose();
+            throw;
+        }
+        return Create(spool.Name, MappedFile.Open(spool), options, isSpooled: true);
+    }
+
+    private static IdbFile Create(string path, MappedFile mapped, IdbOpenOptions? options, bool isSpooled)
+    {
         try
         {
             var header = HeaderReader.Parse(mapped);
-            return new IdbFile(path, mapped, header, options ?? IdbOpenOptions.Default);
+            return new IdbFile(path, mapped, header, options ?? IdbOpenOptions.Default, isSpooled);
         }
         catch
         {
@@ -62,6 +108,8 @@ public sealed unsafe class IdbFile : IDisposable
             throw;
         }
     }
+
+    private static long GetRemaining(Stream stream) => stream.CanSeek ? Math.Max(stream.Length - stream.Position, 0) : -1;
 
     /// <summary>Regions of the file in offset order; their lengths sum to <see cref="FileLength"/>.</summary>
     public ReadOnlySpan<FileRegion> GetLayout() => GetOrCreate(ref layout, () => FileLayout.Build(Header, file.Pointer, file.Length));
@@ -84,17 +132,103 @@ public sealed unsafe class IdbFile : IDisposable
         if (section is not null)
             return section;
 
-        lock (sync)
+        loadLock.Wait();
+        try
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            section = sections[(int)kind];
-            if (section is null)
-            {
-                section = LoadSection(info);
-                Volatile.Write(ref sections[(int)kind], section);
-            }
-            return section;
+            var reporter = new ProgressReporter(null, IdbStage.Decompress, 0);
+            long done = 0;
+            LoadLocked(kind, ref reporter, ref done, CancellationToken.None);
+            return sections[(int)kind]!;
         }
+        finally
+        {
+            loadLock.Release();
+        }
+    }
+
+    /// <summary>Decompresses every compressed section now, so later section reads do no decompression.</summary>
+    public void LoadSections(IProgress<IdbProgress>? progress = null, CancellationToken cancellationToken = default) =>
+        LoadSections(SectionMask.All, progress, cancellationToken);
+
+    internal void LoadSections(SectionMask mask, IProgress<IdbProgress>? progress, CancellationToken cancellationToken)
+    {
+        if (!HasPendingLoads(mask))
+            return;
+        loadLock.Wait(cancellationToken);
+        try
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            var reporter = new ProgressReporter(progress, IdbStage.Decompress, GetLoadTotal(mask));
+            long done = 0;
+            for (int i = 0; i < IdbHeader.SectionCount; i++)
+            {
+                if ((mask & SectionMasks.Of((SectionKind)i)) != 0)
+                    LoadLocked((SectionKind)i, ref reporter, ref done, cancellationToken);
+            }
+            reporter.Finish();
+        }
+        finally
+        {
+            loadLock.Release();
+        }
+    }
+
+    // Decodes what is needed to make the section of kind available; caller holds the load lock.
+    private void LoadLocked(SectionKind kind, ref ProgressReporter reporter, ref long done, CancellationToken cancellationToken)
+    {
+        while (BeginLoad(kind, asynchronous: false) is { } load)
+        {
+            try
+            {
+                while (true)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (load.Writer.NeedsFlush)
+                        load.Writer.Flush();
+                    if (load.IsDone)
+                        break;
+                    load.Step();
+                    reporter.Report(done + load.Consumed);
+                }
+                load.Writer.Flush();
+            }
+            catch
+            {
+                AbortLoad(load);
+                throw;
+            }
+            done += load.Consumed;
+            EndLoad(load);
+        }
+    }
+
+    private bool IsCompressed(in SectionInfo info) => Header.Version == HeaderVersion.V910
+        ? Header.StreamCompression != SectionCompression.None
+        : info.Compression != SectionCompression.None;
+
+    private bool HasPendingLoads(SectionMask mask)
+    {
+        foreach (var info in Header.Sections)
+        {
+            if ((mask & SectionMasks.Of(info.Kind)) != 0 && info.IsPresent && IsCompressed(info) && Volatile.Read(ref sections[(int)info.Kind]) is null)
+                return true;
+        }
+        return false;
+    }
+
+    // Decompress progress units: compressed bytes still to read.
+    private long GetLoadTotal(SectionMask mask)
+    {
+        if (Header.Version == HeaderVersion.V910)
+            return file.Length - Header.StreamOffset - streamInputPosition;
+        long total = 0;
+        foreach (var info in Header.Sections)
+        {
+            if ((mask & SectionMasks.Of(info.Kind)) != 0 && info.IsPresent && IsCompressed(info) && sections[(int)info.Kind] is null)
+                total += info.StoredLength;
+        }
+        return total;
     }
 
     /// <summary>The ID0 B-tree; throws when the database has no ID0 section.</summary>
@@ -175,7 +309,8 @@ public sealed unsafe class IdbFile : IDisposable
 
     public void Dispose()
     {
-        lock (sync)
+        loadLock.Wait();
+        try
         {
             if (disposed)
                 return;
@@ -186,62 +321,91 @@ public sealed unsafe class IdbFile : IDisposable
             owners.Clear();
             file.Dispose();
         }
+        finally
+        {
+            loadLock.Release();
+        }
     }
 
-    private Section LoadSection(in SectionInfo info)
+    // The next decode needed before the section of kind is available, or null once it is. The zstd
+    // stream has no random access: sections are decoded in order and every present section before
+    // the requested one is kept so it needs no second pass.
+    private SectionLoad? BeginLoad(SectionKind kind, bool asynchronous)
     {
+        var info = Header.GetSection(kind);
+        if (!info.IsPresent || sections[(int)kind] is not null)
+            return null;
         if (Header.Version == HeaderVersion.V910)
         {
             if (Header.StreamCompression == SectionCompression.None)
-                return new Section(info.Kind, file.Pointer + Header.StreamOffset + info.DataOffset, info.Length);
-            return LoadFromStream(info.Kind);
+            {
+                Volatile.Write(ref sections[(int)kind], new Section(kind, file.Pointer + Header.StreamOffset + info.DataOffset, info.Length));
+                return null;
+            }
+            while (!Header.GetSection((SectionKind)nextStreamSection).IsPresent)
+                nextStreamSection++;
+            var next = Header.GetSection((SectionKind)nextStreamSection);
+            streamDecoder ??= new ZstandardDecoder();
+            long position = Header.StreamOffset + streamInputPosition;
+            return new SectionLoad(next.Kind, new SectionWriter(next.Kind, next.Length, options, asynchronous), null, streamDecoder,
+                file.Pointer + position, file.Length - position, next.Length);
         }
 
         switch (info.Compression)
         {
             case SectionCompression.None:
-                return new Section(info.Kind, file.Pointer + info.DataOffset, info.Length);
+                Volatile.Write(ref sections[(int)kind], new Section(kind, file.Pointer + info.DataOffset, info.Length));
+                return null;
             case SectionCompression.Zlib:
-                using (var decoder = new ZLibDecoder())
-                using (var writer = new SectionWriter(info.Kind, -1, options))
-                {
-                    Decompressor.Run(new ZLibStreamDecoder(decoder), file.Pointer + info.DataOffset, info.StoredLength, writer, -1);
-                    return Complete(info.Kind, writer);
-                }
+                return new SectionLoad(kind, new SectionWriter(kind, -1, options, asynchronous), new ZLibDecoder(), null,
+                    file.Pointer + info.DataOffset, info.StoredLength, -1);
             default:
-                throw new NotSupportedException($"{info.Kind} section compression {info.Compression} is not supported");
+                throw new NotSupportedException($"{kind} section compression {info.Compression} is not supported");
         }
     }
 
-    // The zstd stream has no random access: sections are decoded in order, and every present
-    // section before the requested one is kept so it does not need a second pass.
-    private Section LoadFromStream(SectionKind kind)
+    private void EndLoad(SectionLoad load)
     {
-        streamDecoder ??= new ZstandardDecoder();
-        byte* input = file.Pointer + Header.StreamOffset;
-        long inputLength = file.Length - Header.StreamOffset;
-        while (nextStreamSection <= (int)kind)
+        var owner = load.Writer.Complete(out byte* data);
+        var section = new Section(load.Kind, data, load.Writer.Length);
+        load.Dispose();
+        bool keep = sections[(int)load.Kind] is null;
+        if (owner is not null)
         {
-            var info = Header.GetSection((SectionKind)nextStreamSection);
-            if (info.IsPresent)
-            {
-                using var writer = new SectionWriter(info.Kind, info.Length, options);
-                streamInputPosition += Decompressor.Run(
-                    new ZstdStreamDecoder(streamDecoder), input + streamInputPosition, inputLength - streamInputPosition, writer, info.Length);
-                sections[nextStreamSection] = Complete(info.Kind, writer);
-            }
-            nextStreamSection++;
+            if (keep)
+                owners.Add(owner);
+            else
+                owner.Dispose();
         }
+        if (keep)
+            Volatile.Write(ref sections[(int)load.Kind], section);
+        if (Header.Version != HeaderVersion.V910)
+            return;
+
+        streamInputPosition += load.Consumed;
+        nextStreamSection++;
         // Absent sections after the last present one hold no bytes; the trailer follows.
         while (nextStreamSection < IdbHeader.SectionCount && !Header.GetSection((SectionKind)nextStreamSection).IsPresent)
             nextStreamSection++;
         if (nextStreamSection == IdbHeader.SectionCount)
         {
-            streamChecksum = ReadStreamTrailer(input, inputLength);
-            streamDecoder.Dispose();
+            streamChecksum = ReadStreamTrailer(file.Pointer + Header.StreamOffset, file.Length - Header.StreamOffset);
+            streamDecoder!.Dispose();
             streamDecoder = null;
         }
-        return sections[(int)kind]!;
+    }
+
+    // A failed or cancelled zstd decode leaves the stream mid-frame: start over from the stream
+    // start; sections already decoded are decoded again and dropped.
+    private void AbortLoad(SectionLoad load)
+    {
+        load.Dispose();
+        if (Header.Version != HeaderVersion.V910)
+            return;
+        streamDecoder?.Dispose();
+        streamDecoder = null;
+        streamInputPosition = 0;
+        nextStreamSection = 0;
     }
 
     private uint? ReadStreamTrailer(byte* input, long inputLength)
@@ -265,29 +429,53 @@ public sealed unsafe class IdbFile : IDisposable
     /// over the stored bytes. v910: one result with a null kind for the whole data stream, which
     /// loads every section. v1 checksums use an unknown algorithm and report Unsupported.
     /// </summary>
-    public ChecksumResult[] VerifyChecksums()
+    public ChecksumResult[] VerifyChecksums(IProgress<IdbProgress>? progress = null, CancellationToken cancellationToken = default)
     {
         if (Header.Version == HeaderVersion.V910)
-            return [VerifyStreamChecksum()];
-        var results = new List<ChecksumResult>(IdbHeader.SectionCount);
-        foreach (var info in Header.Sections)
-        {
-            if (!info.IsPresent)
-                continue;
-            if (Header.Version == HeaderVersion.V1)
-            {
-                results.Add(new ChecksumResult(info.Kind, ChecksumStatus.Unsupported, info.Checksum, 0));
-                continue;
-            }
-            var crc = new System.IO.Hashing.Crc32();
-            AppendCrc32(crc, file.Pointer + info.DataOffset, info.StoredLength);
-            uint computed = crc.GetCurrentHashAsUInt32();
-            results.Add(new ChecksumResult(info.Kind, computed == info.Checksum ? ChecksumStatus.Match : ChecksumStatus.Mismatch, info.Checksum, computed));
-        }
-        return [.. results];
+            LoadSections(progress, cancellationToken);
+        return ComputeChecksums(progress, cancellationToken);
     }
 
-    private ChecksumResult VerifyStreamChecksum()
+    private ChecksumResult[] ComputeChecksums(IProgress<IdbProgress>? progress, CancellationToken cancellationToken)
+    {
+        bool stream = Header.Version == HeaderVersion.V910;
+        long total = 0;
+        foreach (var info in Header.Sections)
+        {
+            if (info.IsPresent && Header.Version != HeaderVersion.V1)
+                total += stream ? info.Length : info.StoredLength;
+        }
+        var reporter = new ProgressReporter(progress, IdbStage.Checksum, total);
+        long done = 0;
+        ChecksumResult[] results;
+        if (stream)
+        {
+            results = [VerifyStreamChecksum(ref reporter, ref done, cancellationToken)];
+        }
+        else
+        {
+            var list = new List<ChecksumResult>(IdbHeader.SectionCount);
+            foreach (var info in Header.Sections)
+            {
+                if (!info.IsPresent)
+                    continue;
+                if (Header.Version == HeaderVersion.V1)
+                {
+                    list.Add(new ChecksumResult(info.Kind, ChecksumStatus.Unsupported, info.Checksum, 0));
+                    continue;
+                }
+                var crc = new System.IO.Hashing.Crc32();
+                AppendCrc32(crc, file.Pointer + info.DataOffset, info.StoredLength, ref reporter, ref done, cancellationToken);
+                uint computed = crc.GetCurrentHashAsUInt32();
+                list.Add(new ChecksumResult(info.Kind, computed == info.Checksum ? ChecksumStatus.Match : ChecksumStatus.Mismatch, info.Checksum, computed));
+            }
+            results = [.. list];
+        }
+        reporter.Finish();
+        return results;
+    }
+
+    private ChecksumResult VerifyStreamChecksum(ref ProgressReporter reporter, ref long done, CancellationToken cancellationToken)
     {
         var hasher = new System.IO.Hashing.Crc32();
         long total = 0;
@@ -296,7 +484,7 @@ public sealed unsafe class IdbFile : IDisposable
             if (!info.IsPresent)
                 continue;
             var section = GetSection(info.Kind)!;
-            AppendCrc32(hasher, section.Pointer, section.Length);
+            AppendCrc32(hasher, section.Pointer, section.Length, ref reporter, ref done, cancellationToken);
             total += info.Length;
         }
         uint crc = hasher.GetCurrentHashAsUInt32();
@@ -317,18 +505,58 @@ public sealed unsafe class IdbFile : IDisposable
         return new ChecksumResult(null, stored == crc ? ChecksumStatus.Match : ChecksumStatus.Mismatch, stored.Value, crc);
     }
 
-    private static void AppendCrc32(System.IO.Hashing.Crc32 crc, byte* data, long length)
+    private static void AppendCrc32(System.IO.Hashing.Crc32 crc, byte* data, long length, ref ProgressReporter reporter, ref long done, CancellationToken cancellationToken)
     {
-        const int Chunk = 1 << 30;
-        for (long done = 0; done < length; done += Chunk)
-            crc.Append(new ReadOnlySpan<byte>(data + done, (int)Math.Min(Chunk, length - done)));
+        for (long at = 0; at < length; at += ChecksumChunk)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int n = (int)Math.Min(ChecksumChunk, length - at);
+            crc.Append(new ReadOnlySpan<byte>(data + at, n));
+            done += n;
+            reporter.Report(done);
+        }
+    }
+}
+
+/// <summary>Set of sections, one bit per <see cref="SectionKind"/>.</summary>
+[Flags]
+internal enum SectionMask : uint
+{
+    None = 0,
+    All = uint.MaxValue,
+}
+
+internal static class SectionMasks
+{
+    public static SectionMask Of(SectionKind kind) => (SectionMask)(1u << (int)kind);
+}
+
+/// <summary>One section decode in progress: a decoder, its input and the writer of the output.</summary>
+internal sealed unsafe class SectionLoad(SectionKind kind, SectionWriter writer, ZLibDecoder? zlib, ZstandardDecoder? zstd, byte* source, long sourceLength, long expected) : IDisposable
+{
+    private long produced;
+
+    public SectionKind Kind => kind;
+    public SectionWriter Writer => writer;
+
+    /// <summary>Compressed bytes read.</summary>
+    public long Consumed { get; private set; }
+
+    public bool IsDone { get; private set; }
+
+    public void Step()
+    {
+        long position = Consumed;
+        IsDone = zlib is not null
+            ? Decompressor.Step(new ZLibStreamDecoder(zlib), source, sourceLength, writer, expected, ref position, ref produced)
+            : Decompressor.Step(new ZstdStreamDecoder(zstd!), source, sourceLength, writer, expected, ref position, ref produced);
+        Consumed = position;
     }
 
-    private Section Complete(SectionKind kind, SectionWriter writer)
+    /// <summary>Frees the decoder it owns and the writer; the shared zstd decoder stays with the file.</summary>
+    public void Dispose()
     {
-        var owner = writer.Complete(out byte* data);
-        if (owner is not null)
-            owners.Add(owner);
-        return new Section(kind, data, writer.Length);
+        zlib?.Dispose();
+        writer.Dispose();
     }
 }

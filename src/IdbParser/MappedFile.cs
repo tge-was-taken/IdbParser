@@ -26,13 +26,14 @@ internal sealed unsafe class MappedFile : IDisposable
         return Open(stream);
     }
 
-    /// <summary>Maps <paramref name="stream"/> and takes ownership of it.</summary>
-    public static MappedFile Open(FileStream stream)
+    /// <summary>Maps <paramref name="stream"/>; takes ownership of it unless <paramref name="leaveOpen"/> is set.</summary>
+    public static MappedFile Open(FileStream stream, bool leaveOpen = false)
     {
         long length = stream.Length;
         if (length == 0)
         {
-            stream.Dispose();
+            if (!leaveOpen)
+                stream.Dispose();
             throw new InvalidDataException($"{stream.Name}: empty file");
         }
 
@@ -40,7 +41,7 @@ internal sealed unsafe class MappedFile : IDisposable
         MemoryMappedViewAccessor? view = null;
         try
         {
-            map = MemoryMappedFile.CreateFromFile(stream, null, 0, MemoryMappedFileAccess.Read, HandleInheritability.None, leaveOpen: false);
+            map = MemoryMappedFile.CreateFromFile(stream, null, 0, MemoryMappedFileAccess.Read, HandleInheritability.None, leaveOpen);
             view = map.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read);
             byte* p = null;
             view.SafeMemoryMappedViewHandle.AcquirePointer(ref p);
@@ -49,7 +50,7 @@ internal sealed unsafe class MappedFile : IDisposable
         catch
         {
             view?.Dispose();
-            if (map is null)
+            if (map is null && !leaveOpen)
                 stream.Dispose();
             map?.Dispose();
             throw;

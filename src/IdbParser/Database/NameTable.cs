@@ -62,6 +62,10 @@ public sealed class NameTable
     /// <summary>Named addresses from the NAM section, ascending.</summary>
     public NamedAddressEnumerator EnumerateAddresses() => new(nam, dataOffset, count, store.WordSize);
 
+    /// <summary>Addresses <paramref name="start"/> to <paramref name="start"/> + <paramref name="length"/> - 1 in NAM order.</summary>
+    internal NamedAddressEnumerator EnumerateAddresses(long start, long length) =>
+        new(nam, dataOffset + start * store.WordSize, Math.Min(length, count - start), store.WordSize);
+
     /// <summary>(address, name) for each NAM address.</summary>
     public NameEnumerator GetEnumerator() => new(this, EnumerateAddresses());
 

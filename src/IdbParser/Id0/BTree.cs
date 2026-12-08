@@ -230,10 +230,12 @@ public sealed unsafe class BTree
     public BTreeRangeEnumerator EnumerateRange(ReadOnlySpan<byte> start, ReadOnlySpan<byte> end) => new(this, start, end, BTreeRangeEnumerator.RangeKind.Range);
 
     /// <summary>Walks every page reachable from the root; reads page headers only.</summary>
-    public BTreeStats ComputeStats()
+    public BTreeStats ComputeStats(IProgress<IdbProgress>? progress = null, CancellationToken cancellationToken = default)
     {
         if (RootPage == 0)
             return default;
+        var reporter = new ProgressReporter(progress, IdbStage.Scan, PageCount);
+        long visited = 0;
         long indexPages = 0, leafPages = 0, indexRecords = 0, leafRecords = 0;
         int maxDepth = 0;
         var stack = new Stack<(uint Page, int Depth)>();
@@ -243,6 +245,11 @@ public sealed unsafe class BTree
             if (item.Depth > MaxDepth)
                 Page.ThrowCorrupt(item.Page, "tree deeper than the depth limit");
             maxDepth = Math.Max(maxDepth, item.Depth);
+            if (++visited % 1024 == 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                reporter.Report(visited);
+            }
             var page = GetPage(item.Page);
             if (page.IsLeaf)
             {
@@ -255,6 +262,7 @@ public sealed unsafe class BTree
             for (int slot = 0; slot <= page.Count; slot++)
                 stack.Push((page.GetChildOfSlot(slot), item.Depth + 1));
         }
+        reporter.Finish();
         return new BTreeStats(maxDepth, indexPages, leafPages, indexRecords, leafRecords);
     }
 }

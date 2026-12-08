@@ -27,10 +27,11 @@ public ref struct PageEnumerator
     private readonly ReadOnlySpan<uint> freePages;
     private uint next;
 
-    internal PageEnumerator(BTree tree, ReadOnlySpan<uint> freePages)
+    internal PageEnumerator(BTree tree, ReadOnlySpan<uint> freePages, uint first = 0)
     {
         this.tree = tree;
         this.freePages = freePages;
+        next = first;
     }
 
     public PageInfo Current { get; private set; }

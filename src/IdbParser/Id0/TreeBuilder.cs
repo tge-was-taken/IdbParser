@@ -15,6 +15,8 @@ internal sealed class TreeBuilder : IDisposable
     /// <summary>Pages are closed at this share of their usable bytes, leaving room for inserts.</summary>
     private const int FillPercent = 85;
 
+    private const int RecordsPerStep = 4096;
+
     private readonly BTree tree;
     private readonly PageFormat format;
     private readonly int pageSize;
@@ -40,12 +42,24 @@ internal sealed class TreeBuilder : IDisposable
 
     public uint PageCount => checked((uint)LevelPages.Sum());
 
+    /// <summary>Plans and writes the tree in bounded steps; yields the share done.</summary>
+    public IEnumerable<double> Build(IBufferWriter<byte> output)
+    {
+        double estimate = Math.Max(tree.RecordCount + (tree.Overlay?.Count ?? 0), 1);
+        foreach (long records in Plan())
+            yield return 0.5 * Math.Min(records / estimate, 1);
+        foreach (long records in Write(output))
+            yield return 0.5 + 0.5 * records / Math.Max(RecordCount, 1);
+    }
+
     /// <summary>First pass: page counts per level and the separator records of every level.</summary>
-    public void Plan()
+    private IEnumerable<long> Plan()
     {
         long childBase = 1;
         var level = new LevelBuilder(this, 0, null, separatorOutput: CreateSeparatorFile());
-        RecordCount = level.AddRecords(tree);
+        foreach (long records in level.AddRecords(tree))
+            yield return records;
+        RecordCount = level.ItemCount;
         level.Finish();
         while (true)
         {
@@ -56,20 +70,23 @@ internal sealed class TreeBuilder : IDisposable
             input.Position = 0;
             level = new LevelBuilder(this, childBase, null, CreateSeparatorFile());
             childBase += LevelPages[^1];
-            level.AddSeparators(input);
+            foreach (long _ in level.AddSeparators(input))
+                yield return RecordCount;
             level.Finish();
         }
     }
 
     /// <summary>Second pass: page 0 and every tree page in page number order.</summary>
-    public void Write(IBufferWriter<byte> output)
+    private IEnumerable<long> Write(IBufferWriter<byte> output)
     {
         var header = new BTreeHeader(tree.Version, 0, pageSize, PageCount, checked((uint)RecordCount), PageCount, tree.Header.Unknown);
         Id0Writer.WriteHeaderPage(header, output.GetSpan(pageSize)[..pageSize]);
         output.Advance(pageSize);
 
         var leaves = new LevelBuilder(this, 0, output, null);
-        if (leaves.AddRecords(tree) != RecordCount)
+        foreach (long records in leaves.AddRecords(tree))
+            yield return records;
+        if (leaves.ItemCount != RecordCount)
             throw new InvalidOperationException("ID0 records changed while the tree was written");
         leaves.Finish();
         long childBase = 1;
@@ -79,7 +96,8 @@ internal sealed class TreeBuilder : IDisposable
             childBase += LevelPages[i - 1];
             var input = separatorFiles[i - 1];
             input.Position = 0;
-            level.AddSeparators(input);
+            foreach (long _ in level.AddSeparators(input))
+                yield return RecordCount;
             level.Finish();
             if (level.PagesWritten != LevelPages[i])
                 throw new InvalidOperationException("ID0 level page counts differ between passes");
@@ -193,16 +211,24 @@ internal sealed class TreeBuilder : IDisposable
         public long PagesWritten { get; private set; }
         public long SeparatorsWritten { get; private set; }
 
-        public long AddRecords(BTree tree)
+        public long ItemCount => itemCount;
+
+        /// <summary>Adds every merged record; yields the count added every few thousand records.</summary>
+        public IEnumerable<long> AddRecords(BTree tree)
         {
-            foreach (var record in tree.EnumerateAll())
-                Add(record.Key, record.Value);
-            return itemCount;
+            var cursor = tree.CreateCursor();
+            for (bool valid = cursor.MoveFirst(); valid; valid = cursor.MoveNext())
+            {
+                Add(cursor.Key, cursor.Value);
+                if (itemCount % RecordsPerStep == 0)
+                    yield return itemCount;
+            }
+            yield return itemCount;
         }
 
-        public void AddSeparators(Stream input)
+        public IEnumerable<long> AddSeparators(Stream input)
         {
-            Span<byte> lengths = stackalloc byte[2];
+            var lengths = new byte[2];
             var buffer = new byte[owner.pageSize];
             while (input.Read(lengths) == 2)
             {
@@ -211,6 +237,8 @@ internal sealed class TreeBuilder : IDisposable
                 int valueLength = BinaryPrimitives.ReadUInt16LittleEndian(buffer.AsSpan(keyLength));
                 input.ReadExactly(buffer, keyLength, valueLength);
                 Add(buffer.AsSpan(0, keyLength), buffer.AsSpan(keyLength, valueLength));
+                if (itemCount % RecordsPerStep == 0)
+                    yield return itemCount;
             }
         }
 

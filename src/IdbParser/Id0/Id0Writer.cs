@@ -114,18 +114,48 @@ public static class Id0Writer
     /// </summary>
     public static void WriteRebuiltSection(BTree tree, IBufferWriter<byte> output)
     {
+        foreach (double _ in GetRebuildSteps(tree, output))
+        {
+        }
+    }
+
+    /// <summary><see cref="WriteRebuiltSection"/> in bounded steps; yields the share done.</summary>
+    internal static IEnumerable<double> GetRebuildSteps(BTree tree, IBufferWriter<byte> output)
+    {
         using var builder = new TreeBuilder(tree);
-        builder.Plan();
-        builder.Write(output);
+        foreach (double fraction in builder.Build(output))
+            yield return fraction;
     }
 
     /// <summary>Writes every page of the section from the decoded tree, losslessly, one page at a time.</summary>
     public static void WriteSection(BTree tree, IBufferWriter<byte> output)
     {
+        foreach (double _ in GetSectionSteps(tree, output))
+        {
+        }
+    }
+
+    /// <summary><see cref="WriteSection"/> in bounded steps; yields the share done.</summary>
+    internal static IEnumerable<double> GetSectionSteps(BTree tree, IBufferWriter<byte> output)
+    {
+        const uint PagesPerStep = 64;
+        long count = tree.SectionPageCount;
+        for (uint first = 0; first < count; first += PagesPerStep)
+        {
+            uint n = (uint)Math.Min(PagesPerStep, count - first);
+            WritePages(tree, first, n, output);
+            yield return (double)(first + n) / count;
+        }
+    }
+
+    private static void WritePages(BTree tree, uint first, uint count, IBufferWriter<byte> output)
+    {
         int pageSize = tree.PageSize;
         var free = tree.GetFreePageList();
-        foreach (var info in tree.EnumeratePages())
+        var pages = new PageEnumerator(tree, free, first);
+        for (uint i = 0; i < count && pages.MoveNext(); i++)
         {
+            var info = pages.Current;
             var d = output.GetSpan(pageSize)[..pageSize];
             switch (info.Kind)
             {
