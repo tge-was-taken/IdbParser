@@ -20,6 +20,7 @@ Every fact carries a source tag.
 | [IL] | Interrupt Labs, "Converting IDA DB to VxWorks .sym" (IDA 7.7) https://www.interruptlabs.co.uk/articles/converting-ida-db-to-vxworks-sym |
 | [HR] | Hex-Rays IDA 9.1 release notes https://docs.hex-rays.com/release-notes/9_1 |
 | [zstd] | RFC 8878, Zstandard compression https://www.rfc-editor.org/rfc/rfc8878 |
+| I:name | Observed with IDA 9.3 (idat batch load of a copy) on sample `name` |
 
 Facts marked only with a source tag have no sample that confirms them.
 "Unknown" means no source explains the field.
@@ -38,6 +39,13 @@ Facts marked only with a source tag have no sample that confirms them.
 | kernel32-vX | 5.0 to 7.6 | IDA1/IDA2 | v1, v4, v5, v6 | `resources/idbs/kernel32/` in [rs]; zlib sections |
 | 3dpinball | 9.x | | | exported `.til`, not zipped |
 | mssdk64 | 9.3 | | | stock `.til`, zipped buckets |
+| Devil4.v910z | 9.3 | IDA2 | v910, zstd | a Devil4 copy loaded and saved by idat 9.3 `-P+` |
+| ctdata-types | 9.3 | IDA2 | v910 | a ctdata copy with 20 structs added by idat 9.3 (names with non-ASCII bytes) |
+
+IDA 9.3 load tests run idat in batch mode on copies written by idbparser or
+changed in one field (`scripts/groundtruth/validate.sh`, `mutate.cs`); "I:name"
+means observed with IDA 9.3 on sample `name`. A field IDA "ignores" loaded with
+no log message and the same export as the unchanged copy.
 
 ## Container
 
@@ -85,7 +93,7 @@ offset 0, so this is undecided.
 |---|---|---|---|
 | 0x06 | u64 | id0 offset | [py] [rs] [IL], V:Devil4 |
 | 0x0E | u64 | id1 offset | same |
-| 0x16 | u32 | unknown; 0 in 38 of 44 v5/v6 samples, 2 in madame, FlawedGrace, ComRAT-Orchestrator, gcc, injected64, 4 in the Devil4 snapshot | V:all v5/v6 |
+| 0x16 | u32 | unknown; 0 in 38 of 44 v5/v6 samples, 2 in madame, FlawedGrace, ComRAT-Orchestrator, gcc, injected64, 4 in the Devil4 snapshot. IDA ignores it (0x12345678, 0) | V:all v5/v6, I:Devil4, Devil4 snapshot |
 | 0x20 | u64 | nam offset | [py] [rs], V:Devil4 |
 | 0x28 | u64 | seg offset, 0 in every sample | V:all v6 |
 | 0x30 | u64 | til offset | [py] [rs], V:Devil4 |
@@ -96,9 +104,9 @@ offset 0, so this is undecided.
 | 0x5C | u32 | 0 | V:all v5/v6 |
 | 0x60 | u64 | snapshot record list offset (0xFC) or 0 | V:Devil4 snapshot |
 | 0x68 | u32 | snapshot record count | V:Devil4 snapshot |
-| 0x6C | 16 | opaque value; not the input MD5 | V:np_u (Root Node S 1302 differs) |
+| 0x6C | 16 | opaque value; not the input MD5. IDA ignores it (one byte changed) | V:np_u (Root Node S 1302 differs), I:Devil4 |
 | 0x7C | 128 | description, NUL-terminated ("Automatic database snapshot - ..."); may hold stale text with byte 0 zeroed | V:Devil4 snapshot |
-| 0xFC | count x 8 | snapshot records; id0 follows | V:Devil4 snapshot |
+| 0xFC | count x 8 | snapshot records; id0 follows. IDA ignores the first u32 (0, 0xDEADBEEF) | V:Devil4 snapshot, I:Devil4 snapshot |
 
 CRC32 covers the stored bytes after the section header, compressed bytes when
 the section is compressed (V:Devil4 nam and id2, kernel32-v6.5 til; V:default.exe
@@ -144,14 +152,14 @@ byte-exact comparisons use the decompressed bytes.
 |---|---|---|---|
 | 0x06 | u64 | header size, 0x6D | V:np_u, ctdata, m507dll |
 | 0x0E | u64 | data stream offset: 0xED + 8 x snapshot records (0xF5 with one); the header ends there | V:all v910 |
-| 0x16 | u32 | unknown; 0 in 6 of 7 v910 samples, 6 in m507dll (a snapshot) | V:all v910 |
+| 0x16 | u32 | unknown; 0 in 6 of 7 v910 samples, 6 in m507dll (a snapshot). IDA ignores it (0x12345678, 0xFFFFFFFF, 0) | V:all v910, I:np_u, m507dll |
 | 0x20 | u8 | compression of the whole stream: 0 none, 3 zstd | [py] [rs], V:np_u, np_z |
 | 0x21 | 6 x u64 | uncompressed sizes in stream order: id0, id1, nam, seg, til, id2 | [py], V:all v910 |
 | 0x51 | u64 | snapshot record list offset (0xED) or 0 | V:m507dll |
 | 0x59 | u32 | snapshot record count | V:m507dll |
-| 0x5D | 16 | opaque value ([rs] calls it md5; it is not the input MD5) | V:np_u |
+| 0x5D | 16 | opaque value ([rs] calls it md5; it is not the input MD5). IDA ignores it (one byte changed) | V:np_u, I:np_u, m507dll |
 | 0x6D | 128 | description, NUL-terminated | V:m507dll |
-| 0xED | count x 8 | snapshot records: u32 unknown, u32 Unix time matching the description | V:m507dll |
+| 0xED | count x 8 | snapshot records: u32 unknown, u32 Unix time matching the description. IDA ignores the first u32 (0, 0xDEADBEEF) | V:m507dll, I:m507dll |
 
 [rs] names size slots 4 to 6 `id2, til, seg`. That is wrong: slot 4 is always
 0, slot 5 starts with `IDATIL`, slot 6 with the id2 magic (V:all v910).
@@ -160,8 +168,16 @@ Data stream: the sections back to back in slot order, no per-section header,
 then a u32 CRC32 of all preceding uncompressed stream bytes ([py], V:np_z
 computed 0x30adead2 = stored, V:np_u uncompressed stream computed 0x62598F04
 = stored). An uncompressed file ends right after the CRC (V:all uncompressed
-v910 samples). With zstd the stream is one or more
-zstd frames; [py] says a new frame starts every 32 MiB of input. The end of the
+v910 samples). IDA checks the CRC: a changed trailer gives "The input database
+is corrupted: CRC32 mismatch" and the load is refused (I:np_u).
+With zstd the stream is zstd frames; [py] says a new frame starts every 32 MiB
+of input, but IDA 9.3 writes one frame for the whole stream (I:Devil4.v910z,
+168,150,995 bytes in one frame; V:np_z, kernel32-v6.6-migr-v9.1,
+y0da-new-v8.3-migr-v9.1 one frame each) and does not read a stream of several
+frames correctly: 1 MiB frames give "VARRAY CORRUPTED" (I:np_u), 64 KiB and
+1,000,003-byte frames a CRC32 mismatch (I:np_u), 32 MiB frames "db.til: file is
+corrupted" (I:Devil4.v910z). A single frame from .NET `ZstandardEncoder` (level 3)
+loads (I:np_u, ctdata, m507dll, Devil4.v910z). The end of the
 compressed stream follows from the frame and block headers alone (frame
 header descriptor, then 3-byte block headers with size and last-block bit)
 ([zstd]); in every zstd sample the frames end exactly at the end of the file
@@ -213,10 +229,15 @@ B-tree 1.6 is used from IDA 5.0 to 6.4 (header v1 to v5), 2.0 from IDA 6.5
 | after entries | tail entry: u32 (u16 in 1.5) unknown, u16 free-space offset | | [py] |
 
 Tail entry: the u16 free-space offset equals the lowest record offset of the
-page on every page of every sample, so it can be computed (V:all). The u32 is
+page on every page of every sample, so it can be computed (V:all). IDA ignores
+the u32: 0 or 0xDEADBEEF on every page loads (I:np_u, Devil4). The u32 is
 0 on most pages; other pages hold small values (4, 8, 9, 16, 17), values like
 0x20008 or 0x10011, and one ASCII-looking value (V:np_u 300 of 367 pages 0,
 FlawedGrace, ctdata); meaning unknown.
+
+IDA loads a rebuilt tree (I:np_u, np_z, ctdata, m507dll, Devil4, Devil4.v910z,
+kernel32-v6.5): pages filled to about 85%, the root as the last page,
+tail u32 0, zero bytes between the tail entry and the records, no free pages.
 
 Records are contiguous and the last one ends exactly at the page end on every
 page (V:all). Fresh pages store them in descending entry order (entry 0 is
@@ -236,8 +257,14 @@ follow this rule on every entry (V:FlawedGrace 171,562 entries; kernel32-v6.3.id
 and v6.4.i64 all but one entry each). Counting the last entry too gives mismatches only
 where the run reaches the page end. Edited databases hold stale values: np_u
 1,011 of 78,356 entries differ, default.exe 171,245 of 5,981,173. The 1.6 u16
-after the run byte is 0 on every entry (V:all 1.6 samples). Whether IDA needs
-the run field correct is unknown.
+after the run byte is 0 on every entry (V:all 1.6 samples).
+
+IDA checks the run field against the indents, as an upper bound: 0 on every
+entry, the rule above, the rule counting the last entry, and half the rule all
+load; the rule + 1, 1 on every entry, 0x7FFF, or the number of entries left in
+the page give "bTree error: index file is bad" and the load is refused (I:np_u;
+0 and the rule counting the last entry also I:Devil4). So a run larger than
+the number of following same-indent entries is an error and 0 is always safe.
 
 Record at `page_start + record offset`:
 
@@ -736,8 +763,18 @@ Type or symbol entry ([rs] `til.rs`, V:np_u, default.exe, 3dpinball):
 | C string | field comments, same form |
 | u8 | storage class (0 unknown, 1 typedef, 2 extern, 3 static, 4 register, 5 auto, 6 friend, 7 virtual) |
 
-Entries in the type bucket are sorted by name ignoring case, so a byte-wise
-name lookup needs its own sorted index (V:np_u).
+The type bucket of a database TIL is not sorted by name: entries follow
+ordinal order, except that a type is stored after the types it refers to
+(V:np_u stores `_GUID` (2) before `GUID` (1), `DWORD` (5) before
+`_tagpropertykey` (4); every sample with more than 8 types breaks both name
+and ordinal order). New types
+are appended in ordinal order, whatever their names (I:ctdata-types: `zz`, `Zy`,
+`_x`, `Äx`, `中x`, ... stored as created). Stock TILs are sorted by name as
+unsigned bytes, case-sensitive, which here equals ordinal order (V:mssdk64_win10
+91,951 types, gnulnx_x64). IDA does not need any order: the np_u and ctdata-types
+buckets stored in reverse load with the same types and name lookups
+(`get_type_ordinal`) (I:np_u, ctdata-types). A byte-wise name lookup needs its
+own sorted index.
 
 Macro entry ([rs]): C string name, u16 flags (bit 8 has parameters, low byte
 parameter count), C string value. Value bytes >= 0x80 are parameter references
@@ -932,10 +969,10 @@ files next to the input; the pattern opens each of them.
 
 ## Unknown
 
-- Header u32 at 0x16 (v5, v6, v910) and the 16-byte opaque value; whether IDA checks them.
-- ID0 page tail u32; exact leaf run rule on edited pages and whether IDA needs it.
+- Header u32 at 0x16 (v5, v6, v910) and the 16-byte opaque value (IDA 9.3 ignores both).
+- ID0 page tail u32 (IDA 9.3 ignores it); exact leaf run rule on edited pages.
 - The u32 after the free-page directory count.
-- First u32 of a snapshot record.
+- First u32 of a snapshot record (IDA 9.3 ignores it).
 - v1 checksum algorithm; v3 layout has no sample.
 - Purpose of the two ID2 range lists, and ID0 tags beyond those listed.
 - TIL_STM stream layout.
