@@ -9,6 +9,8 @@ public sealed class NetnodeStore
     /// <summary>Longest name lookup key; names over 511 bytes are stored as blobs.</summary>
     private const int MaxNameKeyLength = 512;
 
+    private const ulong LongNameIndexStride = 256;
+
     public NetnodeStore(BTree tree, int wordSize)
     {
         if (wordSize is not (4 or 8))
@@ -29,12 +31,15 @@ public sealed class NetnodeStore
 
     public Netnode GetNode(ulong id) => new(this, id & WordMask);
 
-    /// <summary>Looks up the node id stored under the name key 'N' + name.</summary>
+    /// <summary>
+    /// Looks up the node id stored under the name key 'N' + name. Names longer than 511 bytes
+    /// are keyed by 'N' + 0 + BE name id, so those take a scan over the long names.
+    /// </summary>
     public bool TryGetNodeId(scoped ReadOnlySpan<byte> name, out ulong id)
     {
         id = 0;
         if (name.Length + 1 > MaxNameKeyLength)
-            return false;
+            return TryGetLongNameNodeId(name, out id);
         Span<byte> key = stackalloc byte[MaxNameKeyLength];
         key[0] = NetnodeKey.NamePrefix;
         name.CopyTo(key[1..]);
@@ -44,15 +49,35 @@ public sealed class NetnodeStore
         return true;
     }
 
+    /// <summary>Id of the root node: found by name, since IDA 5.0 numbers it 0xFF000001 and later versions 0xFF..02.</summary>
+    public bool TryGetRootNodeId(out ulong id) => TryGetNodeId("Root Node"u8, out id);
+
+    /// <summary>A name value of 0 + BE word is a reference to a long name blob.</summary>
+    public static bool IsLongNameReference(ReadOnlySpan<byte> nameValue, int wordSize) =>
+        nameValue.Length == 1 + wordSize && nameValue[0] == 0;
+
+    /// <summary>Long name text: blob at node InternalNodeBase, tag 'S', starting at index name id * 256.</summary>
+    public byte[] GetLongName(ReadOnlySpan<byte> nameReference)
+    {
+        ulong nameId = NetnodeKey.ReadWord(nameReference[1..], WordSize);
+        return GetNode(InternalNodeBase).GetBlob(nameId * LongNameIndexStride, NetnodeTag.Sup);
+    }
+
     public bool TryGetNodeId(string name, out ulong id)
     {
-        Span<byte> utf8 = stackalloc byte[MaxNameKeyLength];
-        if (!Encoding.UTF8.TryGetBytes(name, utf8, out int length))
+        int max = Encoding.UTF8.GetMaxByteCount(name.Length);
+        byte[]? rented = null;
+        Span<byte> utf8 = max <= MaxNameKeyLength ? stackalloc byte[MaxNameKeyLength] : (rented = System.Buffers.ArrayPool<byte>.Shared.Rent(max));
+        try
         {
-            id = 0;
-            return false;
+            int length = Encoding.UTF8.GetBytes(name, utf8);
+            return TryGetNodeId(utf8[..length], out id);
         }
-        return TryGetNodeId(utf8[..length], out id);
+        finally
+        {
+            if (rented is not null)
+                System.Buffers.ArrayPool<byte>.Shared.Return(rented);
+        }
     }
 
     public bool TryGetNode(string name, out Netnode node)
@@ -60,6 +85,25 @@ public sealed class NetnodeStore
         bool found = TryGetNodeId(name, out ulong id);
         node = found ? new Netnode(this, id) : default;
         return found;
+    }
+
+    private bool TryGetLongNameNodeId(scoped ReadOnlySpan<byte> name, out ulong id)
+    {
+        Span<byte> prefix = [NetnodeKey.NamePrefix, 0];
+        foreach (var record in Tree.EnumeratePrefix(prefix))
+        {
+            if (record.Key.Length != 2 + WordSize)
+                continue;
+            ulong nameId = NetnodeKey.ReadWord(record.Key[2..], WordSize);
+            var text = Netnode.TrimNul(GetNode(InternalNodeBase).GetBlob(nameId * LongNameIndexStride, NetnodeTag.Sup));
+            if (text.SequenceEqual(name))
+            {
+                id = NetnodeKey.ReadLittleEndian(record.Value);
+                return true;
+            }
+        }
+        id = 0;
+        return false;
     }
 
     /// <summary>Ids of all nodes that have at least one record, ascending.</summary>

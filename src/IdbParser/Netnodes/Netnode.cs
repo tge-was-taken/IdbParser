@@ -31,7 +31,25 @@ public readonly struct Netnode
     /// <summary>Netnode name (tag 'N').</summary>
     public bool TryGetName(out ReadOnlySpan<byte> name) => TryGetTagRecord(NetnodeTag.Name, out name);
 
-    public string? GetName() => TryGetName(out var name) ? Encoding.UTF8.GetString(TrimNul(name)) : null;
+    /// <summary>Name as text. Resolves names over 511 bytes, which are stored as a blob reference.</summary>
+    public string? GetName()
+    {
+        if (!TryGetName(out var name))
+            return null;
+        if (!NetnodeStore.IsLongNameReference(name, WordSize))
+            return Encoding.UTF8.GetString(TrimNul(name));
+        return Encoding.UTF8.GetString(TrimNul(store.GetLongName(name)));
+    }
+
+    /// <summary>Name bytes without a trailing NUL. Long names are copied out of their blob.</summary>
+    public bool TryGetResolvedName(out ReadOnlySpan<byte> name)
+    {
+        if (!TryGetName(out name))
+            return false;
+        name = NetnodeStore.IsLongNameReference(name, WordSize) ? store.GetLongName(name) : name;
+        name = TrimNul(name);
+        return true;
+    }
 
     public bool HasAnyRecord()
     {
@@ -220,7 +238,7 @@ public readonly struct Netnode
         }
     }
 
-    private static ReadOnlySpan<byte> TrimNul(ReadOnlySpan<byte> bytes) =>
+    internal static ReadOnlySpan<byte> TrimNul(ReadOnlySpan<byte> bytes) =>
         bytes.Length > 0 && bytes[^1] == 0 ? bytes[..^1] : bytes;
 }
 
