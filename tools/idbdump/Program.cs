@@ -29,9 +29,13 @@ internal enum DumpCommand : byte
     Symbols,
     Macros,
     Checksums,
+    Write,
 }
 
-internal sealed record DumpOptions(string Path, DumpCommand Command, string? Argument, long Limit, string? TempDirectory, string? TilFolder);
+internal sealed record DumpOptions(string Path, DumpCommand Command, string? Argument, long Limit, string? TempDirectory, string? TilFolder)
+{
+    public IdbWriteOptions Write { get; init; } = new();
+}
 
 internal static class DumpTool
 {
@@ -59,6 +63,9 @@ internal static class DumpTool
           --macros          print TIL macros
           --tildir DIR      load base TILs named in the header from DIR
           --checksums       check stored CRC32 values
+          --write OUT       write a copy (v6 and v910 only); the input is never modified
+          --reencode        with --write: encode every section from the decoded tables
+          --compress KIND   with --write: none, zlib (v6) or zstd (v910); default keeps the input's
         """;
 
     public static int Run(string[] args)
@@ -105,6 +112,10 @@ internal static class DumpTool
                 case DumpCommand.Nodes:
                     CountNodes(idb, output);
                     break;
+                case DumpCommand.Write:
+                    IdbWriter.Write(idb, options.Argument!, options.Write);
+                    output.WriteLine($"wrote {options.Argument} ({new FileInfo(options.Argument!).Length} bytes)");
+                    break;
                 default:
                     ApiDump.Run(idb, output, options);
                     break;
@@ -136,6 +147,7 @@ internal static class DumpTool
         long limit = long.MaxValue;
         string? temp = null;
         string? tilFolder = null;
+        var write = new IdbWriteOptions();
         for (int i = 1; i < args.Length; i++)
         {
             switch (args[i])
@@ -204,6 +216,25 @@ internal static class DumpTool
                 case "--tildir" when i + 1 < args.Length:
                     tilFolder = args[++i];
                     break;
+                case "--write" when i + 1 < args.Length:
+                    command = DumpCommand.Write;
+                    argument = args[++i];
+                    break;
+                case "--reencode":
+                    write = write with { Reencode = true };
+                    break;
+                case "--compress" when i + 1 < args.Length:
+                    write = write with
+                    {
+                        Compression = args[++i] switch
+                        {
+                            "none" => SectionCompression.None,
+                            "zlib" => SectionCompression.Zlib,
+                            "zstd" => SectionCompression.Zstd,
+                            _ => throw new ArgumentException($"unknown compression {args[i]}"),
+                        },
+                    };
+                    break;
                 case "--checksums":
                     command = DumpCommand.Checksums;
                     break;
@@ -217,7 +248,7 @@ internal static class DumpTool
                     return null;
             }
         }
-        return new DumpOptions(path, command, argument, limit, temp, tilFolder);
+        return new DumpOptions(path, command, argument, limit, temp, tilFolder) { Write = write };
     }
 
     private static void PrintSummary(IdbFile idb, TextWriter output)

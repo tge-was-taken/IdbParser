@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.IO.Compression;
+using System.IO.Hashing;
 
 namespace IdbParser;
 
@@ -29,20 +30,23 @@ internal sealed class ZstdStreamEncoder(ZstandardEncoder encoder) : IStreamEncod
     public void Dispose() => encoder.Dispose();
 }
 
-/// <summary>Counts the bytes advanced through to another writer.</summary>
-internal sealed class CountingWriter(IBufferWriter<byte> output) : IBufferWriter<byte>
+/// <summary>Counts the bytes advanced through to another writer and optionally adds them to a CRC32.</summary>
+internal sealed class CountingWriter(IBufferWriter<byte> output, Crc32? crc = null) : IBufferWriter<byte>
 {
+    private Memory<byte> last;
+
     public long Written { get; private set; }
 
     public void Advance(int count)
     {
+        crc?.Append(last.Span[..count]);
         output.Advance(count);
         Written += count;
     }
 
-    public Memory<byte> GetMemory(int sizeHint = 0) => output.GetMemory(sizeHint);
+    public Memory<byte> GetMemory(int sizeHint = 0) => last = output.GetMemory(sizeHint);
 
-    public Span<byte> GetSpan(int sizeHint = 0) => output.GetSpan(sizeHint);
+    public Span<byte> GetSpan(int sizeHint = 0) => GetMemory(sizeHint).Span;
 }
 
 /// <summary>

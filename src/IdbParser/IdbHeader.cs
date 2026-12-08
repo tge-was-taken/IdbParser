@@ -158,6 +158,27 @@ public sealed class IdbHeader
         _ => 9,
     };
 
+    /// <summary>Copy with other section locations and stream compression; <see cref="RawBytes"/> stay the input's.</summary>
+    internal IdbHeader WithSections(SectionInfo[] newSections, SectionCompression streamCompression) => new(Magic, Version, newSections, raw)
+    {
+        Description = Description,
+        SnapshotCount = SnapshotCount,
+        SnapshotListOffset = SnapshotListOffset,
+        DescriptionOffset = DescriptionOffset,
+        StreamOffset = StreamOffset,
+        StreamCompression = streamCompression,
+        HeaderSize = HeaderSize,
+        Unknown04 = Unknown04,
+        Unknown16 = Unknown16,
+        Unknown20 = Unknown20,
+        Unknown44 = Unknown44,
+        Unknown48 = Unknown48,
+        Unknown5C = Unknown5C,
+        DescriptionStorage = DescriptionStorage,
+        OpaqueStorage = OpaqueStorage,
+        SnapshotStorage = SnapshotStorage,
+    };
+
     /// <summary>Writes the header from its fields into <paramref name="destination"/>; returns <see cref="Length"/>.</summary>
     public int Encode(Span<byte> destination) => HeaderWriter.Write(this, destination);
 }
