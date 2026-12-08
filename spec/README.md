@@ -1,0 +1,586 @@
+# IDA database and TIL format
+
+Byte layout of IDA Pro databases (`.idb` 32-bit, `.i64` 64-bit) and type
+libraries (`.til`), as read by `idb.hexpat` and `til.hexpat` in this folder.
+All integers are little-endian unless stated. "Word" is 4 bytes in `IDA0`/`IDA1`
+files and 8 bytes in `IDA2` files.
+
+## Sources
+
+Every fact carries a source tag.
+
+| Tag | Source |
+|---|---|
+| V:name | Verified by hand or with the patterns on sample file `name` (see Samples) |
+| [py] | nlitsme/pyidbutil `idblib.py`, `idb910.py` (MIT, 628ccf0) https://github.com/nlitsme/pyidbutil |
+| [idbutil] | nlitsme/idbutil `IDB-FORMAT.md`, `include/idblib/idb3.h` (MIT, 6389deb) https://github.com/nlitsme/idbutil |
+| [rs] | Vector35/idb-rs `src/` (Apache-2.0, 1ef0859) https://github.com/Vector35/idb-rs; file named per row |
+| [pidb] | williballenthin/python-idb (Apache-2.0, 5a313f2) https://github.com/williballenthin/python-idb |
+| [sdk] | HexRaysSA/ida-sdk `src/include/*.hpp` (MIT, 04c0a98) https://github.com/HexRaysSA/ida-sdk; header named per row |
+| [IL] | Interrupt Labs, "Converting IDA DB to VxWorks .sym" (IDA 7.7) https://www.interruptlabs.co.uk/articles/converting-ida-db-to-vxworks-sym |
+| [HR] | Hex-Rays IDA 9.1 release notes https://docs.hex-rays.com/release-notes/9_1 |
+
+Facts marked only with a source tag have no sample that confirms them.
+"Unknown" means no source explains the field.
+
+### Samples
+
+| Name | IDA | Magic | Header | Notes |
+|---|---|---|---|---|
+| np_u | 9.3 | IDA2 | v910, uncompressed | notepad.exe, x64 PE, 78,717 ID0 records |
+| np_z | 9.3 | IDA2 | v910, zstd | same database, compressed |
+| ctdata | 9.x | IDA2 | v910 | small MIPS object, 1,051 records |
+| m507dll | 9.x | IDA2 | v910 | automatic snapshot (one snapshot record) |
+| gta3 | 9.x | IDA2 | v910 | 32-bit MIPS target in an `.i64`, 556,294 records |
+| Devil4 | 7.7 | IDA2 | v6 | PPC64 ELF, 3.3M records; also its snapshot and unpacked section files |
+| default.exe | 7.5 | IDA1 | v6 | 32-bit, 6.0M records, 15 MB TIL section |
+| kernel32-vX | 5.0 to 7.6 | IDA1/IDA2 | v1, v4, v5, v6 | `resources/idbs/kernel32/` in [rs]; zlib sections |
+| 3dpinball | 9.x | | | exported `.til`, not zipped |
+| mssdk64 | 9.3 | | | stock `.til`, zipped buckets |
+
+## Container
+
+### File header, common fields
+
+| Off | Size | Field | Src |
+|---|---|---|---|
+| 0x00 | 4 | magic `IDA0`, `IDA1` (32-bit) or `IDA2` (64-bit) | [py] [rs], V:all |
+| 0x04 | 2 | 0 | [py], V:all |
+| 0x1A | 4 | signature 0xAABBCCDD (absent in `IDA0` files, which are version 0) | [py] [rs], V:all |
+| 0x1E | 2 | header version | [py] [rs], V:all |
+
+| Version | Written by | Src |
+|---|---|---|
+| 0 (`IDA0`) | IDA before 5.0 | [py] [rs], no sample, not in the pattern |
+| 1 | IDA 5.0 to 6.2 | [rs], V:kernel32-v5.0 |
+| 3 | unknown, no sample | [py] [rs] |
+| 4 | IDA 6.3 | V:kernel32-v6.3 |
+| 5 | IDA 6.4 | V:kernel32-v6.4 |
+| 6 | IDA 6.5 to 9.0 | V:kernel32-v6.5, Devil4, default.exe |
+| 910 | IDA 9.1 and later | [HR], V:np_u, ctdata |
+
+### Header v1, v3, v4 (`FileHeaderV1`)
+
+| Off | Size | Field | Src |
+|---|---|---|---|
+| 0x06 | 5 x u32 | offsets of id0, id1, nam, seg, til | [py] [rs], V:kernel32-v5.0, kernel32-v6.3 |
+| 0x20 | u32 | unknown, nonzero in some v3 files | [rs] |
+| 0x24 | 5 x u32 | checksums of id0, id1, nam, seg, til | [py] [rs] |
+| 0x38 | u32 | id2 offset | [py] |
+| 0x3C | u16 (v1), u32 (v3, v4) | id2 checksum | [py]; v1 header size 0x3E V:kernel32-v5.0 (id0 at 0x3E) |
+| 0x40 | u32 (v4) | description offset, 0x5C | V:kernel32-v6.3 |
+| 0x44 | 2 x u32 (v4) | unknown | V:kernel32-v6.3 |
+| 0x4C | 16 (v4) | opaque value | V:kernel32-v6.3 |
+| 0x5C | 128 (v4) | description text; id0 follows at 0xDC | V:kernel32-v6.3 |
+
+v4 checksums are CRC32 (zlib polynomial) of the stored section bytes
+(V:kernel32-v6.3 til). The v1 checksum is not CRC32 and its algorithm is
+unknown (V:kernel32-v5.0). [rs] says v1 has no id2; kernel32-v5.0 has id2
+offset 0, so this is undecided.
+
+### Header v5, v6 (`FileHeaderV6`)
+
+| Off | Size | Field | Src |
+|---|---|---|---|
+| 0x06 | u64 | id0 offset | [py] [rs] [IL], V:Devil4 |
+| 0x0E | u64 | id1 offset | same |
+| 0x16 | u32 | unknown; 0, 2, or 4 on automatic snapshots | V:Devil4 and its snapshot |
+| 0x20 | u64 | nam offset | [py] [rs], V:Devil4 |
+| 0x28 | u64 | seg offset, 0 in every sample | V:all v6 |
+| 0x30 | u64 | til offset | [py] [rs], V:Devil4 |
+| 0x38 | 5 x u32 | CRC32 of id0, id1, nam, seg, til | [py], V:Devil4 (nam) |
+| 0x4C | u64 | id2 offset | [py], V:Devil4 |
+| 0x54 | u32 | CRC32 of id2 ([IL] puts it at 0x50, wrong) | [py], V:Devil4 |
+| 0x58 | u32 | description offset, 0x7C | V:Devil4 |
+| 0x5C | u32 | 0 | V:Devil4 |
+| 0x60 | u64 | snapshot record list offset (0xFC) or 0 | V:Devil4 snapshot |
+| 0x68 | u32 | snapshot record count | V:Devil4 snapshot |
+| 0x6C | 16 | opaque value; not the input MD5 | V:np_u (Root Node S 1302 differs) |
+| 0x7C | 128 | description, NUL-terminated ("Automatic database snapshot - ..."); may hold stale text with byte 0 zeroed | V:Devil4 snapshot |
+| 0xFC | count x 8 | snapshot records; id0 follows | V:Devil4 snapshot |
+
+CRC32 covers the stored bytes after the section header, compressed bytes when
+the section is compressed (V:Devil4 nam and id2, kernel32-v6.5 til).
+
+### Section header (v1 to v6)
+
+Each offset points at a section header followed by the data. Sections appear
+in any order; follow the offsets ([rs]). Offset 0 means absent.
+
+| Field | v1 to v4 | v5, v6 | Src |
+|---|---|---|---|
+| compression | u8 | u8 | [py] [rs] |
+| stored length | u32 | u64 | [py] [rs], V:kernel32-v6.3 (u32 also in `IDA2`), Devil4 |
+
+| Compression | Meaning | Src |
+|---|---|---|
+| 0 | none | V:Devil4 |
+| 2 | zlib stream (RFC 1950); raw deflate in `IDA0` files | [py] [rs], V:kernel32-v6.5 |
+| 3 | zstd (v910 data stream only) | [rs] [HR], V:np_z |
+
+[rs] tolerates up to 16 trailing bytes after a compressed stream.
+
+### Header v910 (`FileHeaderV910`)
+
+| Off | Size | Field | Src |
+|---|---|---|---|
+| 0x06 | u64 | header size, 0x6D | V:np_u, ctdata, m507dll |
+| 0x0E | u64 | data stream offset (0xED, 0xF5 with one snapshot record) | V:np_u, m507dll |
+| 0x16 | u32 | unknown; 0, 2, or 6 on snapshots | V:m507dll |
+| 0x20 | u8 | compression of the whole stream: 0 none, 3 zstd | [py] [rs], V:np_u, np_z |
+| 0x21 | 6 x u64 | uncompressed sizes in stream order: id0, id1, nam, seg, til, id2 | [py], V:all v910 |
+| 0x51 | u64 | snapshot record list offset (0xED) or 0 | V:m507dll |
+| 0x59 | u32 | snapshot record count | V:m507dll |
+| 0x5D | 16 | opaque value ([rs] calls it md5; it is not the input MD5) | V:np_u |
+| 0x6D | 128 | description, NUL-terminated | V:m507dll |
+| 0xED | count x 8 | snapshot records: u32 unknown, u32 Unix time matching the description | V:m507dll |
+
+[rs] names size slots 4 to 6 `id2, til, seg`. That is wrong: slot 4 is always
+0, slot 5 starts with `IDATIL`, slot 6 with the id2 magic (V:all v910).
+
+Data stream: the sections back to back in slot order, no per-section header,
+then a u32 CRC32 of all preceding uncompressed stream bytes ([py], V:np_z
+computed 0x30adead2 = stored, V:np_u). With zstd the stream is one or more
+zstd frames; [py] says a new frame starts every 32 MiB of input. A compressed
+file has no random access: reaching TIL or ID2 means decompressing everything
+before it ([rs]).
+
+### Section magics
+
+| Section | Magic | Src |
+|---|---|---|
+| id0 | none at 0; `B-tree v2` at +0x13, `B-tree v 1.6 (C) Pol 1990` at +0x13, `B-tree v 1.5 (C) Pol 1990` at +0x0D | [py], V:np_u (2), kernel32-v5.0 (1.6) |
+| id1, nam | `VA*\0` (IDA 6.5+), `Va0\0` to `Va4\0` (older) | [rs], V:np_u, kernel32-v6.3 |
+| til | `IDATIL` | [rs], V:all |
+| id2 | `IDAS\x1D\xA5\x55\x55\x00` | [py] [rs], V:all |
+| seg | unknown, absent in every sample | V:all |
+
+## ID0: B-tree
+
+### Header (page 0)
+
+| Field | 2.0, 1.6 | 1.5 | Src |
+|---|---|---|---|
+| first free page | u32 at 0x00 | u16 at 0x00 | [py] [IL] |
+| page size | u16 at 0x04 (0x2000 in all samples) | u16 at 0x02 | [py], V:all |
+| root page | u32 at 0x06 | u16 at 0x04 | [py], V:np_u |
+| record count | u32 at 0x0A | u32 at 0x06 | [py], V:np_u (78,717 walked) |
+| page count | u32 at 0x0E | u16 at 0x0A | [py], V:ctdata (7 tree pages, value 7) |
+| unknown | u8 at 0x12 | u8 at 0x0C | |
+| magic | at 0x13 | at 0x0D | [py], V:np_u, kernel32-v5.0 |
+
+Page `n` starts at `n * page_size` within the section ([py]). The page count
+excludes page 0, and the section can hold more pages than the count (np_u:
+367 counted, 373 present); the extra pages are free (V:np_u, ctdata).
+
+B-tree 1.6 is used from IDA 5.0 to 6.4 (header v1 to v5), 2.0 from IDA 6.5
+(header v6) (V:kernel32 series). 1.5 has no sample.
+
+### Page
+
+| Off | 2.0 and 1.6 | 1.5 | Src |
+|---|---|---|---|
+| 0 | u32 preceding page (0 = leaf) | u16 | [py], V:np_u |
+| 4 / 2 | u16 entry count | u16 | [py], V:np_u |
+| 6 / 4 | `count` entries | | |
+| after entries | tail entry: u32 (u16 in 1.5) unknown, u16 free-space offset | | [py] |
+
+| Entry | 2.0 | 1.6 | 1.5 | Src |
+|---|---|---|---|---|
+| index page | u32 child page, u16 record offset | same as 2.0 | u16 child, u16 offset | [py], V:np_u, kernel32-v5.0 |
+| leaf page | u16 indent, u16 unknown, u16 record offset | u8 indent, u8 unknown, u16 unknown, u16 offset | u8 indent, u8 unknown, u16 offset | [py], V:np_u, kernel32-v5.0 |
+
+Record at `page_start + record offset`:
+
+| Field | Src |
+|---|---|
+| u8 0 (1.5 and 1.6 only) | [py], V:kernel32-v5.0 |
+| u16 key length, key bytes | [py], V:all |
+| u16 value length, value bytes | [py], V:all |
+
+Leaf keys are prefix compressed: full key = first `indent` bytes of the
+previous full key in the same page, then the stored bytes. The first leaf entry
+has indent 0. Index page keys are stored in full ([idbutil] [py], V:np_u: full
+walk gives strictly ascending keys).
+
+Child page of an index entry holds keys greater than that entry and less than
+the next one. In-order walk (preceding subtree, then each entry followed by
+its child subtree) yields every record in ascending unsigned byte order, and
+the number equals the header record count (V:np_u 78,717, Devil4 3,307,881,
+default.exe 6,005,172, ctdata 1,051).
+
+Limits: key at most 512 bytes, value at most 1024 bytes (MAXSPECSIZE) ([sdk
+netnode.hpp] [idbutil]).
+
+## ID0: netnode keys
+
+| Key | Value | Src |
+|---|---|---|
+| `$ MAX LINK`, `$ MAX NODE`, `$ NET DESC` | bookkeeping; `$ MAX NODE` = next free internal node id (word) | [idbutil], V:np_u |
+| `N` + name | node id for that name (LE word). Internal nodes (`NRoot Node`, `N$ funcs`) and address labels (`NwWinMain` -> 0x1400101D8) | [idbutil], V:np_u |
+| `.` + node id (BE word) + tag (u8) | netnode value or name | [sdk netnode.hpp], V:np_u |
+| `.` + node id + tag + index (BE word) | altval, supval, other array tags | [sdk netnode.hpp], V:np_u |
+| `.` + node id + `H` + key string | hashval | [sdk netnode.hpp] |
+
+Node ids: an address is its own node id. Internal nodes have the top byte 0xFF
+(Root Node is 0xFF000002 in 32-bit, 0xFF00000000000002 in 64-bit) ([idbutil],
+V:np_u, default.exe). Index and node id are big-endian in the key so keys
+sort by number; negative indexes (two's complement) sort last (V:np_u).
+
+| Tag | Meaning | Src |
+|---|---|---|
+| `A` | altval: LE integer, one word (4 bytes in IDA1, 8 in IDA2) | [sdk], V:np_u, default.exe |
+| `S` | supval: raw bytes, up to 1024 | [sdk], V:np_u |
+| `H` | hashval: raw bytes | [sdk] |
+| `V` | netnode value (raw bytes) | [sdk], V:np_u |
+| `N` | netnode name | [sdk], V:np_u |
+| `X` / `x` | code xref from / to; index = other address, value = xref type byte | [idbutil], V:np_u |
+| `D` / `d` | data xref from / to | [idbutil], V:np_u |
+| other | kernel tags (`T`, `M`, `E`, `F`, `f`, `s`, `a`, `e`, `p`, space, non-printable bytes); meaning per tag unknown here | V:np_u |
+
+Blobs are stored as consecutive supvals of one tag, at most 1024 bytes each,
+index = start index + chunk number ([sdk netnode.hpp] blob API; layout not
+checked on samples). Names longer than 511 bytes are `N\0` + blob reference
+([idbutil], unverified). Pre-5.0 databases also used `n` and `-` keys
+([idbutil], unverified).
+
+### Packed integers
+
+Used in function, segment and ID2 records. Payload is big-endian.
+
+| First byte | Size | Value | Src |
+|---|---|---|---|
+| 0x00 to 0x7F | 1 | b0 | [py] [rs] [idbutil] |
+| 0x80 to 0xBF | 2 | `(b0 & 0x3F) << 8 \| b1` | same |
+| 0xC0 to 0xDF | 4 | `(b0 & 0x1F) << 24 \| next 3 bytes` | same |
+| 0xE0 to 0xFF | 5 | next 4 bytes as BE u32 ([py] accepts only 0xFF, [rs] any) | same |
+
+| Name | Encoding | Src |
+|---|---|---|
+| `dd` | as above, 32-bit | [rs] `ida_reader.rs` |
+| `dw` | 16-bit: same prefixes, 0xC0+ reads 2 more bytes | [rs] `ida_reader.rs`, V:np_u (`FF 54 00` = 0x5400) |
+| `dq` / ea in IDA2 | two `dd`: low 32 bits, then high 32 bits | [py] [rs], V:np_u (`FF 40 00 10 08 01` = 0x140001008) |
+| ea in IDA1 | one `dd` | [rs] |
+
+## ID0: main netnodes
+
+### Root Node (`NRoot Node`, id 0xFF..02)
+
+| Key | Content | Src |
+|---|---|---|
+| V | input file path | V:np_u |
+| A -1 | database version at creation (0x398 = 920) | [sdk nalt.hpp], V:np_u |
+| A -2 | creation time (Unix) | [sdk nalt.hpp], V:np_u |
+| A -5 | input file CRC32 | [sdk nalt.hpp] |
+| A -6 | image base (0x140000000) | [sdk nalt.hpp], V:np_u |
+| A -8 | input file size | [sdk nalt.hpp], V:np_u |
+| S 1 | file format name ("Portable executable for AMD64 (PE)") | [sdk nalt.hpp], V:np_u |
+| S 65, S 66 | C header include path, C predefined macros | [sdk nalt.hpp], V:np_u |
+| S 1302 | input MD5 (16 bytes) | [sdk nalt.hpp], V:np_u |
+| S 1303 | IDA version string ("9.3") | [sdk nalt.hpp], V:np_u |
+| S 1305 | string encodings, length-prefixed | [sdk nalt.hpp], V:np_u |
+| S 1349 | input SHA256 | [sdk nalt.hpp], V:np_u |
+| S 0x41B994 | `idainfo`: starts with "IDA", processor name ("metapc"); layout changes per version, see [rs] `src/id0/root_info*` | V:np_u |
+
+### Functions (`N$ funcs`)
+
+Supval per function, index = start address, value = packed record ([rs]
+`id0/function.rs`, V:np_u first fields):
+
+| Field | Encoding |
+|---|---|
+| start | ea |
+| size (end - start) | ea |
+| flags (low 16 bits) | dw |
+| non-tail: frame node, frame size, saved regs size (dw), args size, then dw counts (points, regvars, labels, regargs), color + 1 (dd), tail count (dw), fpd (ea) | [rs] |
+| tail chunk: owner as `start - value` (ea), dw, then dd if that dw is 0 | [rs] |
+| optional full flags (dq) | [rs] |
+
+Per-function data lives on the start address netnode: S 0x3000 function type
+string (TIL encoding), S 0x3001 argument names (V:np_u `wWinMain`).
+
+### Segments (`N$ segs`, `N$ segstrings`)
+
+`$ segs` supval per segment, index = start address ([rs] `id0/segment.rs`,
+V:np_u first fields):
+
+| Field | Encoding |
+|---|---|
+| start, size | ea, ea |
+| name, class | ea each, string ids into `$ segstrings` |
+| orgbase | ea |
+| flags, align, combination, permissions, bitness, type | dd each |
+| selector | ea |
+| 16 default segment register values | ea each |
+| color | dd |
+
+`$ segstrings` S 0 holds the segment name strings ([rs] `id0/segment.rs`,
+V:np_u contains ".text", "CODE").
+
+### Names and comments
+
+| Data | Where | Src |
+|---|---|---|
+| Name list | NAM section (sorted addresses) | [rs] `nam.rs`, V:Devil4 |
+| Name of an address | `N` tag on the address node; `N<name>` maps back to the address | [sdk], V:np_u |
+| Comment | S 0 on the address node | [idbutil] [sdk nalt.hpp] |
+| Repeatable comment | S 1 | same |
+| Anterior / posterior lines | S 1000+n / S 2000+n | same |
+| Additional flags (aflags) | A 8 | [sdk nalt.hpp], V:np_u |
+| Type of an address | S 0x3000 type string, S 0x3001 field names | [sdk nalt.hpp], V:np_u |
+
+Other netnodes seen in [rs]: `$ fileregions`, `$ entry points`, `$ segregs`,
+`$ patches`, `$ dirtree/*` (9.x folder trees).
+
+### Types
+
+IDA 5.x to 8.x stored structs and enums in `$ structs` / `$ enums` netnodes
+([idbutil] [pidb]). IDA 9 keeps them only as local types in the TIL section
+([rs]). The TIL section uses the format below.
+
+## ID1: flags per address
+
+### `VA*` form (IDA 6.5+)
+
+| Off | Size | Field | Src |
+|---|---|---|---|
+| 0x00 | 4 | `VA*\0` | [rs] `id1.rs`, V:np_u |
+| 0x04 | u32 | 3 | V:np_u |
+| 0x08 | u32 | range count | [rs], V:np_u (2), gta3 (1) |
+| 0x0C | u32 | 0x800 | V:np_u |
+| 0x10 | u32 | page count including the header page | V:Devil4 |
+| 0x14 | count x (word start, word end) | address ranges | [rs], V:np_u |
+
+The rest of page 0 (0x2000 bytes) is zero. From 0x2000, each range in order
+stores `end - start` u32 flag words, back to back ([rs], V:np_u, Devil4).
+Words are 8 bytes in `IDA2` files even for 32-bit targets (V:gta3).
+
+### `Va0` to `Va4` form (older)
+
+| Field | Src |
+|---|---|
+| magic (4) | V:kernel32-v6.3 |
+| u16 range count, u16 page count | [rs], V:kernel32-v6.3 |
+| range count x (word start, word end, word section offset of the flags) | [rs], V:kernel32-v5.0 |
+
+`Va4` appears in header v1, v4 and v5 files (V:kernel32 series).
+
+### Flag word
+
+| Bits | Meaning | Src |
+|---|---|---|
+| 0x000000FF | byte value | [sdk bytes.hpp] |
+| 0x00000100 | byte has a value (FF_IVL) | same |
+| 0x00000600 | class: 0 unknown, 0x200 tail, 0x400 data, 0x600 code | same |
+| 0x00000800 | has comment | same |
+| 0x00001000 | has xrefs | same |
+| 0x00002000 | has extra lines | same |
+| 0x00004000 | has name | same |
+| 0x00008000 | has dummy name | same |
+| 0x00010000 | flow from previous instruction | same |
+| 0x00020000 | inverted operand sign | same |
+| 0x00040000 | bitwise negated operand | same |
+| 0x00F00000 | operand 0 type | same |
+| 0x0F000000 | operand 1 type | same |
+| 0xF0000000 | data: data type; code: 0x10000000 function start, 0x40000000 immediate, 0x80000000 jump table | same |
+
+Operand types: 0 void, 1 hex, 2 decimal, 3 char, 4 segment, 5 offset, 6
+binary, 7 octal, 8 enum, 9 forced, 0xA struct offset, 0xB stack var, 0xC
+float, 0xD custom ([sdk bytes.hpp]).
+
+Data types (top nibble): 0 byte, 1 word, 2 dword, 3 qword, 4 tbyte, 5 string,
+6 struct, 7 oword, 8 float, 9 double, 0xA packed real, 0xB align, 0xD custom,
+0xE yword, 0xF zword ([sdk bytes.hpp]).
+
+IDA 9 `flags64_t` operand types 2 and up are not in ID1 ([rs]).
+
+## NAM: named addresses
+
+| Field | `VA*` form | `Va*` form | Src |
+|---|---|---|---|
+| magic | `VA*\0` | `Va4\0` etc. | [rs] `nam.rs`, V:Devil4, kernel32-v5.0 |
+| | u32 3 | u16 1 | [rs] |
+| | u32 non-empty (0 or 1) | | [rs] |
+| | u32 0x800 | | V:Devil4 |
+| page count | word | word | [rs] |
+| | u32 0 | u16 0 | [rs] |
+| count | word | word | [rs] |
+| page size | 0x2000 (implied) | u32 | [rs] |
+
+From page 1 (offset = page size): a sorted array of words, the addresses that
+have names. In `IDA2` files `count` is twice the number of names ([rs], V:Devil4
+42,459 names fit 43 pages). In `IDA1` files `count` is the number of names
+(V:kernel32-v5.0, kernel32-v6.3 .idb). The names themselves are in ID0.
+
+## ID2: sparse flags
+
+Holds flags for addresses outside the ID1 ranges ([rs] `id2.rs`).
+
+| Field | Src |
+|---|---|
+| magic `IDAS\x1D\xA5\x55\x55\x00` (9 bytes) | [rs], V:all |
+| range list 1, range list 2: `dd count`, then count x (ea start delta, ea length); start = running address + delta, end = start + length | [rs], V:np_u, Devil4 |
+| entries until the address is all ones: ea delta (running address += delta), then `dd flags` (ID1 flag word) and ea length | [rs], V:np_u, Devil4, default.exe |
+
+Every sample section parses to exactly its stored size (V:np_u, Devil4,
+default.exe, gta3, m507dll, ctdata). Purpose of the two range lists is unknown.
+
+## TIL
+
+Same format for standalone `.til` files and the IDB TIL section ([rs]
+`til/section.rs`).
+
+### Header
+
+| Field | Src |
+|---|---|
+| `IDATIL` (6) | [rs], V:all |
+| u32 format: 0x10 (IDA 5.0), 0x11 (6.3, 6.4), 0x12 (6.5 to 9.3). Values up to 0xF are the flags themselves and no flags field follows | [rs], V:kernel32 series, np_u |
+| u32 flags (format >= 0x10) | [rs] |
+| u8 length + description ("Local type definitions") | [rs], V:np_u |
+| u8 length + dependencies (comma separated base TILs) | [rs], V:np_u |
+| u8 compiler: low 4 bits id (1 VC, 2 Borland, 3 Watcom, 6 GNU, 7 VisualAge, 8 Delphi), 0x80 = guessed | [sdk typeinf.hpp] |
+| u8 cm: bits 0-1 pointer size, 2-3 memory model, 4-7 calling convention | [sdk typeinf.hpp] |
+| u8 sizeof int, u8 sizeof bool, u8 sizeof enum | [rs] |
+| u8 default alignment: 0 default, else `1 << (n - 1)` | [rs] |
+| if flag 0x4: u8 sizeof short, long, long long | [rs] |
+| if flag 0x100: u8 sizeof long double | [rs] |
+
+| Flag | Name | Meaning |
+|---|---|---|
+| 0x001 | TIL_ZIP | buckets are zlib compressed |
+| 0x002 | TIL_MAC | macro bucket present |
+| 0x004 | TIL_ESI | extended sizeof fields |
+| 0x008 | TIL_UNI | universal |
+| 0x010 | TIL_ORD | next-ordinal field present |
+| 0x020 | TIL_ALI | ordinal alias table present |
+| 0x040 | TIL_MOD | modified |
+| 0x080 | TIL_STM | extra streams follow (layout unknown) |
+| 0x100 | TIL_SLD | sizeof long double present |
+
+Flags from [sdk typeinf.hpp] [rs]. IDB local types use 0x12 (MAC, ORD); stock
+`gnuunx.til` uses 0x3 (ZIP, MAC) (V:np_u, stock til).
+
+### Body
+
+| Part | Src |
+|---|---|
+| symbol bucket | [rs] |
+| if ORD: u32 next ordinal | [rs], V:np_u |
+| if ALI and next ordinal != 0: (u32 source, u32 target) pairs, ended by u32 0xFFFFFFFF | [rs] |
+| type bucket | [rs] |
+| if MAC: macro bucket | [rs] |
+| if STM: extra streams (not parsed) | [rs] |
+
+Bucket: u32 entry count, u32 data length (uncompressed). With TIL_ZIP and a
+non-empty bucket, a u32 compressed length and a zlib stream follow; otherwise
+`data length` bytes of entries ([rs], V:mssdk64 zipped, 3dpinball plain).
+IDB TIL sections are never zipped (V:all samples).
+
+Type or symbol entry ([rs] `til.rs`, V:np_u, default.exe, 3dpinball):
+
+| Field | Notes |
+|---|---|
+| u32 flags | 0x7FFFFFFF or 0xFFFFFFFF; bit 31 means a u64 ordinal (format >= 0x12) |
+| C string | name |
+| u32 or u64 | ordinal |
+| C string | type string (`type_t[]`) |
+| C string | comment |
+| C string | field names: sequence of dt-length strings |
+| C string | field comments, same form |
+| u8 | storage class (0 unknown, 1 typedef, 2 extern, 3 static, 4 register, 5 auto, 6 friend, 7 virtual) |
+
+Macro entry ([rs]): C string name, u16 flags (bit 8 has parameters, low byte
+parameter count), C string value. Value bytes >= 0x80 are parameter references
+(index = byte & 0x7F).
+
+### Type string
+
+First byte (`type_t`) ([sdk typeinf.hpp] [rs] `til/flag.rs`):
+
+| Bits | Meaning |
+|---|---|
+| 0-3 | base type: 0 unknown, 1 void, 2 int8, 3 int16, 4 int32, 5 int64, 6 int128, 7 int, 8 bool, 9 float, 0xA pointer, 0xB array, 0xC function, 0xD complex, 0xE bitfield, 0xF reserved |
+| 4-5 | flags, meaning per base type (below) |
+| 6 | const |
+| 7 | volatile |
+
+| Base | Flags 0, 1, 2, 3 |
+|---|---|
+| int types | unknown sign, signed, unsigned, char |
+| bool | default, 1 byte, 2 or 8 bytes, 4 bytes |
+| float | float, double, long double, special |
+| pointer | default, near, far, closure |
+| array | bit 0: non-based |
+| function | default, near, far, interrupt |
+| complex | struct, union, enum, typedef |
+| bitfield | int8, int16, int32, int64 storage |
+
+Variable-length numbers ([rs] `ida_reader.rs`, [sdk typeinf.hpp]):
+
+| Name | Encoding |
+|---|---|
+| dt | 1 or 2 bytes, stored as value + 1 so no byte is 0. b0 < 0x80: value = b0 - 1; else `((b0 & 0x7F) \| b1 << 7) - 1` |
+| de | 1 to 5 bytes, 7 bits per byte while bit 7 is set; the last byte gives 6 bits |
+| da | array (element count, base) pair, up to 9 bytes |
+| p_string | dt length, then bytes |
+
+After the first byte ([sdk typeinf.hpp] [rs] `til/*.rs`):
+
+| Base | Rest |
+|---|---|
+| pointer | [closure data if flags 3] [TAH attributes] pointee type |
+| array | non-based: dt element count; based: da; [TAH] element type |
+| function | [spoiled register list if CM_CC_SPOILED] cm byte; [TAH] return type; [argloc if special cc]; unless VoidArg: dt N, then N x (type [argloc] [0xFF + de flags]) |
+| complex | dt N. N = 0: p_string name (forward reference). N = 0x7FFE: de N follows. struct/union: alignment = N & 7, members = N >> 3, [SDACL attributes], members x (type [SDACL]). enum: N members, [TAH], base byte, de deltas. typedef: p_string name, or `#` + de ordinal |
+| bitfield | dt (width << 1 \| unsigned), [TAH] |
+
+TAH attribute blocks start with 0xFE. Function argument attributes start with
+0xFF. The pattern decodes only the first byte; the full decoder is in [rs]
+`src/til/*.rs`.
+
+## How to use the patterns
+
+`idb.hexpat` picks the layout from the first bytes: `IDA1`/`IDA2` database,
+`IDATIL`, `IDAS` (ID2 file), `VA`/`Va` (ID1, or NAM with `IDB_UNPACKED_NAM`),
+anything else is read as an ID0 file. It includes `til.hexpat`, so both files
+must be in the same include folder. `til.hexpat` also works alone on `.til`
+files.
+
+Command line (PatternLanguage `plcli`, built from
+https://github.com/WerWolv/PatternLanguage; std library from ImHex-Patterns
+`includes/`):
+
+```
+plcli run -v -i <file> -p spec/idb.hexpat \
+  -I <ImHex-Patterns>/includes -I spec -D IDB_SUMMARY
+plcli format -i <file> -p spec/idb.hexpat -I <ImHex-Patterns>/includes -I spec
+```
+
+| Define | Effect |
+|---|---|
+| `IDB_ALL_PAGES` | walk the whole ID0 B-tree; default stops after 64 pages (np_u full walk: 367 pages, 25 s) |
+| `IDB_WORD32` | 4-byte words for unpacked section files (default 8) |
+| `IDB_UNPACKED_NAM` | read an unpacked `VA*` file as NAM instead of ID1 |
+| `IDB_SUMMARY` | print record counts, key order check, parsed vs stored sizes |
+
+Limits: both files set `#pragma pattern_limit 50000000`, plus array and loop
+limits of 100M. The 15 MB TIL of default.exe needs this pattern limit (61 s
+run); bigger TILs need a higher value. The ImHex GUI reads the same pragmas;
+add this folder to its include paths so `idb.hexpat` finds `til.hexpat` (not
+tested in the GUI).
+
+Not parsed: compressed sections (zlib in v1 to v6, zstd stream in v910) and
+TIL_ZIP buckets show as opaque bytes. ImHex has `hex::dec::zlib_decompress`
+and `zstd_decompress`, but `plcli` does not, so the patterns do not use them.
+Decompress first into section files and open those. An unclosed database
+also leaves `.id0`, `.id1`, `.nam`, `.til`, `.id2`
+files next to the input; the pattern opens each of them.
+
+## Unknown
+
+- Header u32 at 0x16 (v5, v6, v910) and the 16-byte opaque value.
+- First u32 of a snapshot record.
+- v1 checksum algorithm; v3 layout has no sample.
+- Purpose of the two ID2 range lists, and ID0 tags beyond those listed.
+- TIL_STM stream layout.
