@@ -16,6 +16,16 @@ internal enum DumpCommand : byte
     Node,
     Names,
     Nodes,
+    Info,
+    Segments,
+    Functions,
+    AddressNames,
+    Comments,
+    Flags,
+    EntryPoints,
+    Imports,
+    Types,
+    Checksums,
 }
 
 internal sealed record DumpOptions(string Path, DumpCommand Command, string? Argument, long Limit, string? TempDirectory);
@@ -31,6 +41,16 @@ internal static class DumpTool
           --node NAME|0xID  print every record of a netnode
           --names           print name -> node id records
           --nodes           count netnodes
+          --info            database info (root node, idainfo)
+          --segments        segments
+          --functions       functions with their tail chunks and comments
+          --nam             named addresses (NAM section) and their names
+          --comments        comments and extra lines
+          --flags [EA]      ID1 ranges and ID2 entries, or the flags of one address
+          --entries         entry points
+          --imports         imported modules and items
+          --types [NAME]    TIL section types as C, or one type by name or #ordinal
+          --checksums       check stored CRC32 values
         """;
 
     public static int Run(string[] args)
@@ -68,6 +88,9 @@ internal static class DumpTool
                     break;
                 case DumpCommand.Nodes:
                     CountNodes(idb, output);
+                    break;
+                default:
+                    ApiDump.Run(idb, output, options);
                     break;
             }
             return 0;
@@ -113,6 +136,40 @@ internal static class DumpTool
                     break;
                 case "--nodes":
                     command = DumpCommand.Nodes;
+                    break;
+                case "--info":
+                    command = DumpCommand.Info;
+                    break;
+                case "--segments":
+                    command = DumpCommand.Segments;
+                    break;
+                case "--functions":
+                    command = DumpCommand.Functions;
+                    break;
+                case "--nam":
+                    command = DumpCommand.AddressNames;
+                    break;
+                case "--comments":
+                    command = DumpCommand.Comments;
+                    break;
+                case "--flags":
+                    command = DumpCommand.Flags;
+                    if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                        argument = args[++i];
+                    break;
+                case "--entries":
+                    command = DumpCommand.EntryPoints;
+                    break;
+                case "--imports":
+                    command = DumpCommand.Imports;
+                    break;
+                case "--types":
+                    command = DumpCommand.Types;
+                    if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                        argument = args[++i];
+                    break;
+                case "--checksums":
+                    command = DumpCommand.Checksums;
                     break;
                 case "--limit" when i + 1 < args.Length:
                     limit = long.Parse(args[++i], CultureInfo.InvariantCulture);
