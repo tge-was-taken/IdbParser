@@ -14,6 +14,7 @@ namespace IdbParser.Database;
 public sealed class LocalTypeTable
 {
     private const string FolderNode = "$ dirtree/tinfos";
+    private readonly FolderTreeEdits folderEdits = new();
     private const uint EntryFlags = 0x7FFFFFFF;
     private const uint WideEntryFlags = 0xFFFFFFFF;
     private const int HeaderFlagsOffset = 10;
@@ -25,14 +26,12 @@ public sealed class LocalTypeTable
 
     private readonly NetnodeStore store;
     private readonly Func<TilFile?> getStored;
-    private readonly bool foldersReadable;
     private TilFile? current;
 
-    internal LocalTypeTable(NetnodeStore store, Func<TilFile?> getStored, bool foldersReadable)
+    internal LocalTypeTable(NetnodeStore store, Func<TilFile?> getStored)
     {
         this.store = store;
         this.getStored = getStored;
-        this.foldersReadable = foldersReadable;
     }
 
     /// <summary>The edited TIL, or null before the first edit.</summary>
@@ -688,9 +687,9 @@ public sealed class LocalTypeTable
         store.ReleaseNode(id);
     }
 
-    private void UpdateFolders(Action<DirTree> change)
+    private void UpdateFolders(Action<FolderTree> change)
     {
-        if (!foldersReadable || !store.TryGetNode(FolderNode, out var node) || !DirTree.TryLoad(node, out var tree))
+        if (!store.TryGetNode(FolderNode, out var node) || !FolderTree.TryLoad(node, folderEdits, out var tree))
             return;
         change(tree);
         tree.Save();

@@ -44,6 +44,7 @@ public sealed partial class FunctionTable
 
     private readonly NamedNode funcordsLookup;
     private readonly NamedNode treeLookup;
+    private readonly FolderTreeEdits treeEdits = new();
     private readonly NamedNode vmmLookup;
     private readonly NamedNode ignoreMicroLookup;
 
@@ -77,7 +78,10 @@ public sealed partial class FunctionTable
             HasFullFlags = true,
         };
         WriteChunk(funcsNode, chunk);
-        getFlags().UpdateFlags(start, 0, ByteFlags.FunctionStart);
+        // An unnamed function start gets a dummy name (sub_...), as in IDA.
+        var flagTable = getFlags();
+        bool named = flagTable.TryGetFlags(start, out uint startFlags) && (startFlags & ByteFlags.HasName) != 0;
+        flagTable.UpdateFlags(start, 0, ByteFlags.FunctionStart | (named ? 0 : ByteFlags.HasDummyName));
         order?.Insert(start);
         tree?.AddToRoot(start);
         tree?.Save();
@@ -671,12 +675,12 @@ public sealed partial class FunctionTable
             : throw new InvalidOperationException("'$ funcords' is not a sorted address list");
     }
 
-    private DirTree? LoadTree()
+    private FolderTree? LoadTree()
     {
         var node = treeLookup.Get();
         if (node.IsDefault)
             return null;
-        if (!foldersReadable || !DirTree.TryLoad(node, out var tree))
+        if (!FolderTree.TryLoad(node, treeEdits, out var tree))
             throw new InvalidOperationException("'$ dirtree/funcs' is in a folder format this library does not update");
         return tree;
     }

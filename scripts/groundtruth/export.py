@@ -111,9 +111,9 @@ def export_names():
     return [[ea, name] for ea, name in idautils.Names()]
 
 
-def export_name_tree():
-    """Paths in the names folder tree (IDA 7.5+); IDA updates it on every name change."""
-    tree = ida_dirtree.get_std_dirtree(ida_dirtree.DIRTREE_NAMES)
+def export_tree(kind):
+    """Paths in a folder tree (IDA 7.5+): names, functions or local types."""
+    tree = ida_dirtree.get_std_dirtree(kind)
     out = []
 
     class Visitor(ida_dirtree.dirtree_visitor_t):
@@ -233,7 +233,9 @@ def main():
     write(out_dir, "segments", export_segments())
     write(out_dir, "functions", export_functions())
     write(out_dir, "names", export_names())
-    write(out_dir, "nametree", export_name_tree())
+    write(out_dir, "nametree", export_tree(ida_dirtree.DIRTREE_NAMES))
+    write(out_dir, "functree", export_tree(ida_dirtree.DIRTREE_FUNCS))
+    write(out_dir, "typetree", export_tree(ida_dirtree.DIRTREE_LOCAL_TYPES))
     comments, flags = export_comments_and_flags()
     write(out_dir, "comments", comments)
     write(out_dir, "flags", flags)

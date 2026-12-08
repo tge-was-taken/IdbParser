@@ -274,12 +274,26 @@ public sealed unsafe partial class IdbFile : IDisposable
 
     public SegmentTable Segments => GetOrCreate(ref segments, () => new SegmentTable(Netnodes, this));
 
-    // Folder records have the flags field from IDA 7.7 on; IDA 9.1+ saves write that form too.
-    internal bool FoldersReadable => Info.DatabaseVersion >= DirTree.FirstVersion || Header.Version == HeaderVersion.V910;
+    /// <summary>Reads the folder tree of a list view as stored now (edits included); false when absent.</summary>
+    public bool TryGetFolderTree(FolderView view, out FolderTree tree)
+    {
+        string node = view switch
+        {
+            FolderView.Names => "$ dirtree/names",
+            FolderView.Functions => "$ dirtree/funcs",
+            FolderView.LocalTypes => "$ dirtree/tinfos",
+            FolderView.Structs => "$ dirtree/structs",
+            FolderView.Enums => "$ dirtree/enums",
+            FolderView.Imports => "$ dirtree/imports",
+            _ => throw new ArgumentOutOfRangeException(nameof(view)),
+        };
+        tree = null!;
+        return Netnodes.TryGetNode(node, out var found) && FolderTree.TryLoad(found, out tree);
+    }
 
-    public FunctionTable Functions => GetOrCreate(ref functions, () => new FunctionTable(Netnodes, Info.TextEncoding, Info.NetDelta, () => Flags, () => Segments, FoldersReadable));
+    public FunctionTable Functions => GetOrCreate(ref functions, () => new FunctionTable(Netnodes, Info.TextEncoding, Info.NetDelta, () => Flags, () => Segments));
 
-    public NameTable Names => GetOrCreate(ref names, () => new NameTable(Netnodes, GetSection(SectionKind.Nam), Info.NetDelta, () => Flags, FoldersReadable));
+    public NameTable Names => GetOrCreate(ref names, () => new NameTable(Netnodes, GetSection(SectionKind.Nam), Info.NetDelta, () => Flags));
 
     public CommentTable Comments => GetOrCreate(ref comments, () => new CommentTable(Netnodes, Info.NetDelta, Info.TextEncoding, () => Flags));
 
@@ -297,7 +311,7 @@ public sealed unsafe partial class IdbFile : IDisposable
     public TilFile? LocalTypes => Volatile.Read(ref typeTable)?.Current ?? GetStoredLocalTypes();
 
     /// <summary>Local type edits: add, replace, rename, delete, alias.</summary>
-    public LocalTypeTable Types => GetOrCreate(ref typeTable, () => new LocalTypeTable(Netnodes, GetStoredLocalTypes, FoldersReadable));
+    public LocalTypeTable Types => GetOrCreate(ref typeTable, () => new LocalTypeTable(Netnodes, GetStoredLocalTypes));
 
     private TilFile? GetStoredLocalTypes()
     {

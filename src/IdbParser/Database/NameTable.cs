@@ -46,14 +46,13 @@ public sealed class NameTable
     private SortedSet<ulong>? added;
     private SortedSet<ulong>? removed;
     private ListEdits? listEdits;
-    private readonly bool foldersReadable;
-    private DirTree? nameTree;
+    private FolderTree? nameTree;
+    private readonly FolderTreeEdits nameTreeEdits = new();
     private int nameTreeVersion;
 
-    internal NameTable(NetnodeStore store, Section? nam, ulong netDelta, Func<FlagTable> getFlags, bool foldersReadable)
+    internal NameTable(NetnodeStore store, Section? nam, ulong netDelta, Func<FlagTable> getFlags)
     {
         this.store = store;
-        this.foldersReadable = foldersReadable;
         this.nam = nam;
         this.netDelta = netDelta;
         this.getFlags = getFlags;
@@ -198,7 +197,7 @@ public sealed class NameTable
             return;
         if (nameTree is null || nameTreeVersion != store.ChangeVersion)
         {
-            if (!foldersReadable || !DirTree.TryLoad(node, out nameTree))
+            if (!FolderTree.TryLoad(node, nameTreeEdits, out nameTree))
             {
                 nameTree = null;
                 if (listChanged)

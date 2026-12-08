@@ -24,7 +24,7 @@ public readonly struct Netnode
 
     public bool IsDefault => store is null;
 
-    private int WordSize => store.WordSize;
+    internal int WordSize => store.WordSize;
 
     /// <summary>Netnode value (tag 'V').</summary>
     public bool TryGetValue(out ReadOnlySpan<byte> value) => TryGetTagRecord(NetnodeTag.Value, out value);

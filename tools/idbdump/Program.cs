@@ -16,6 +16,7 @@ internal enum DumpCommand : byte
     Node,
     Names,
     Nodes,
+    Folders,
     Info,
     Segments,
     Functions,
@@ -75,6 +76,7 @@ internal static class DumpTool
           --node NAME|0xID  print every record of a netnode
           --names           print name -> node id records
           --nodes           count netnodes
+          --folders VIEW    print a folder tree (names, functions, localtypes, structs, enums, imports)
           --info            database info (root node, idainfo)
           --segments        segments
           --functions       functions with their tail chunks and comments
@@ -151,6 +153,9 @@ internal static class DumpTool
                     break;
                 case DumpCommand.Names:
                     PrintNames(idb, output, options.Limit, options.Cancel);
+                    break;
+                case DumpCommand.Folders:
+                    PrintFolders(idb, output, options.Argument!);
                     break;
                 case DumpCommand.Nodes:
                     CountNodes(idb, output, options.Cancel);
@@ -229,6 +234,10 @@ internal static class DumpTool
                     break;
                 case "--nodes":
                     command = DumpCommand.Nodes;
+                    break;
+                case "--folders" when i + 1 < args.Length:
+                    command = DumpCommand.Folders;
+                    argument = args[++i];
                     break;
                 case "--info":
                     command = DumpCommand.Info;
@@ -458,6 +467,23 @@ internal static class DumpTool
             cancel.ThrowIfCancellationRequested();
             WriteText(output, name.Name);
             output.WriteLine($" -> 0x{name.Id:X}");
+        }
+    }
+
+    private static void PrintFolders(IdbFile idb, TextWriter output, string view)
+    {
+        if (!Enum.TryParse<IdbParser.Database.FolderView>(view, ignoreCase: true, out var kind))
+            throw new ArgumentException($"unknown folder view '{view}'");
+        if (!idb.TryGetFolderTree(kind, out var tree))
+        {
+            output.WriteLine("no folder tree");
+            return;
+        }
+        foreach (var folder in tree.Folders)
+        {
+            output.WriteLine($"folder {folder.Index} {tree.GetPath(folder)} version {folder.Version} flags {folder.Flags} parent {folder.Parent} count {folder.Values.Count}");
+            for (int i = 0; i < folder.Values.Count; i++)
+                output.WriteLine(folder.IsFolder[i] ? $"  dir {folder.Values[i]}" : $"  0x{folder.Values[i]:X}");
         }
     }
 

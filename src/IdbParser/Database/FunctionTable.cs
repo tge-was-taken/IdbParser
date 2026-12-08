@@ -94,16 +94,14 @@ public sealed partial class FunctionTable
     private readonly ulong netDelta;
     private readonly Func<FlagTable> getFlags;
     private readonly Func<SegmentTable> getSegments;
-    private readonly bool foldersReadable;
 
-    internal FunctionTable(NetnodeStore store, Encoding encoding, ulong netDelta, Func<FlagTable> getFlags, Func<SegmentTable> getSegments, bool foldersReadable)
+    internal FunctionTable(NetnodeStore store, Encoding encoding, ulong netDelta, Func<FlagTable> getFlags, Func<SegmentTable> getSegments)
     {
         this.store = store;
         this.encoding = encoding;
         this.netDelta = netDelta;
         this.getFlags = getFlags;
         this.getSegments = getSegments;
-        this.foldersReadable = foldersReadable;
         funcsLookup = new NamedNode(store, "$ funcs");
         funcordsLookup = new NamedNode(store, "$ funcords");
         treeLookup = new NamedNode(store, "$ dirtree/funcs");

@@ -44,9 +44,8 @@ public class EditTests
                 await Assert.That(result.Status).IsEqualTo(ChecksumStatus.Match);
             await plan.Check(edited, edited.Names, edited.Comments, edited.Flags, edited.Functions, stored);
             bool hadTree = stored.Netnodes.TryGetNode("$ dirtree/names", out _);
-            bool readable = stored.FoldersReadable;
-            await Assert.That(edited.Netnodes.TryGetNode("$ dirtree/names", out _)).IsEqualTo(hadTree && readable);
-            if (hadTree && readable)
+            await Assert.That(edited.Netnodes.TryGetNode("$ dirtree/names", out _)).IsEqualTo(hadTree);
+            if (hadTree)
                 await Assert.That(plan.IsNameTreeUpdated(edited)).IsTrue();
         }
     }
@@ -234,7 +233,7 @@ public class EditTests
         public bool IsNameTreeUpdated(IdbFile idb)
         {
             idb.Netnodes.TryGetNode("$ dirtree/names", out var node);
-            if (!DirTree.TryLoad(node, out var tree))
+            if (!FolderTree.TryLoad(node, out var tree))
                 return false;
             bool InRoot(ulong ea) => tree.FindFolders(ea).Any(folder => folder.Index == 0);
             return InRoot(plain) && InRoot(dummy) && InRoot(renamed) && tree.FindFolders(deleted).Count == 0;

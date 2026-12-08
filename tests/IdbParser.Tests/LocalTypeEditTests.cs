@@ -80,7 +80,7 @@ public class LocalTypeEditTests
     private static List<ulong> GetRootFolder(IdbFile idb)
     {
         var node = idb.Netnodes.GetNode(GetNode(idb, "$ dirtree/tinfos"));
-        DirTree.TryLoad(node, out var tree);
+        FolderTree.TryLoad(node, out var tree);
         return [.. tree.Folders.First(f => f.Index == 0).Values];
     }
 
