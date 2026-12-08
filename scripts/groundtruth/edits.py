@@ -18,9 +18,27 @@
 #   towner TAIL EA      make the function at EA the owner of the tail at TAIL
 #   frame EA FRSIZE FRREGS ARGSIZE  set the frame sizes of the function at EA
 #   fflags EA FLAGS     set the function flags
+#   segadd EA END NAME CLASS PERM BITS  create the segment [EA, END)
+#   segdel EA           delete the segment holding EA
+#   segstart EA START   move the start of the segment holding EA
+#   segend EA END       move the end of the segment holding EA
+#   segname EA NAME     rename the segment holding EA
+#   segclass EA CLASS   set the class of the segment holding EA
+#   segperm EA PERM     set the permissions of the segment holding EA
+#   segbits EA BITS     set the addressing mode (0 16, 1 32, 2 64) of the segment holding EA
+#   segcolor EA COLOR   set the color of the segment holding EA
+#   segalign EA ALIGN   set the alignment code of the segment holding EA
+#   segcomb EA COMB     set the combination code of the segment holding EA
+#   segsreg EA REG VALUE  set default segment register REG of the segment holding EA
+#   code EA             create an instruction at EA
+#   data EA SIZE TYPE   make the SIZE bytes at EA data (TYPE byte, word, dword, qword, oword, str)
+#   undef EA [COUNT]    make the item at EA (or COUNT bytes) unexplored
+#   opnum EA N TYPE     set operand N of the instruction at EA to TYPE (num, hex, dec, oct, bin, chr, flt)
+#   opoff EA N BASE     make operand N of the instruction at EA an offset with BASE
 # EA is hex. TEXT is the rest of the line after one space; \n is a newline, \\ a backslash.
 # idbdump --edit reads the same format.
-import ida_bytes, ida_dirtree, ida_frame, ida_funcs, ida_lines, ida_name
+import ida_bytes, ida_dirtree, ida_frame, ida_funcs, ida_lines, ida_name, ida_netnode, ida_offset
+import ida_segment, ida_ua
 
 
 def unescape(s):
@@ -103,6 +121,79 @@ FUNCTION_OPS = {
 }
 
 
+def set_field(ea, field, value):
+    """Assign one segment_t field and write it back, as the segment dialog does."""
+    s = ida_segment.getseg(ea)
+    if s is None:
+        return False
+    setattr(s, field, value)
+    return ida_segment.update_segm(s)
+
+
+def seg_add(ea, text):
+    args = text.split()
+    end, perm, bits = int(args[0], 16), int(args[1], 16), int(args[2], 16)
+    name, sclass = args[3], args[4]
+    if not ida_segment.add_segm(0, ea, end, name, sclass, 0):
+        return False
+    s = ida_segment.getseg(ea)
+    s.perm = perm
+    if bits:
+        ida_segment.set_segm_addressing(s, bits)
+    return ida_segment.update_segm(s)
+
+
+SEGMENT_OPS = {
+    "segadd": seg_add,
+    "segdel": lambda ea, text: ida_segment.del_segm(ea, 0),
+    "segstart": lambda ea, text: ida_segment.set_segm_start(ea, int(text.split()[0], 16), 0),
+    "segend": lambda ea, text: ida_segment.set_segm_end(ea, int(text.split()[0], 16), 0),
+    "segname": lambda ea, text: ida_segment.set_segm_name(ida_segment.getseg(ea), text),
+    "segclass": lambda ea, text: ida_segment.set_segm_class(ida_segment.getseg(ea), text),
+    "segperm": lambda ea, text: set_field(ea, "perm", int(text, 16)),
+    "segbits": lambda ea, text: ida_segment.set_segm_addressing(ida_segment.getseg(ea), int(text, 16)),
+    "segcolor": lambda ea, text: set_field(ea, "color", int(text, 16)),
+    "segalign": lambda ea, text: set_field(ea, "align", int(text, 16)),
+    "segcomb": lambda ea, text: set_field(ea, "comb", int(text, 16)),
+    "segsreg": lambda ea, text: ida_segment.set_defsr(ida_segment.getseg(ea), int(text.split()[0], 16), int(text.split()[1], 16)),
+}
+
+DATA_TYPES = {
+    "byte": ida_bytes.byte_flag,
+    "word": ida_bytes.word_flag,
+    "dword": ida_bytes.dword_flag,
+    "qword": ida_bytes.qword_flag,
+    "oword": ida_bytes.oword_flag,
+    "str": ida_bytes.strlit_flag,
+}
+
+OPERAND_TYPES = {
+    "num": ida_bytes.op_num,
+    "hex": ida_bytes.op_hex,
+    "dec": ida_bytes.op_dec,
+    "oct": ida_bytes.op_oct,
+    "bin": ida_bytes.op_bin,
+    "chr": ida_bytes.op_chr,
+    "flt": ida_bytes.op_flt,
+}
+
+
+def flag_data(ea, text):
+    args = text.split()
+    size = int(args[0], 16)
+    kind = DATA_TYPES[args[1] if len(args) > 1 else "byte"]
+    return ida_bytes.create_data(ea, kind(), size, ida_netnode.BADNODE)
+
+
+FLAG_OPS = {
+    "code": lambda ea, text: ida_ua.create_insn(ea) != 0,
+    "data": flag_data,
+    "undef": lambda ea, text: ida_bytes.del_items(ea, ida_bytes.DELIT_SIMPLE, int(text, 16) if text else 1),
+    "opnum": lambda ea, text: OPERAND_TYPES[text.split()[1]](ea, int(text.split()[0], 16)),
+    "opoff": lambda ea, text: ida_offset.op_plain_offset(ea, int(text.split()[0], 16), int(text.split()[1], 16)),
+}
+
+
 def apply(path):
     log = []
     for op, ea, text in parse(path):
@@ -123,6 +214,10 @@ def apply(path):
             ok = move_name(ea, text)
         elif op in FUNCTION_OPS:
             ok = FUNCTION_OPS[op](ea, *[int(a, 16) for a in text.split()])
+        elif op in SEGMENT_OPS:
+            ok = SEGMENT_OPS[op](ea, text)
+        elif op in FLAG_OPS:
+            ok = FLAG_OPS[op](ea, text)
         else:
             raise ValueError("unknown edit " + op)
         log.append("%s %X %s" % (op, ea, ok))
