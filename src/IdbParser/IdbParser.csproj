@@ -3,9 +3,26 @@
     <IsAotCompatible>true</IsAotCompatible>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <IsTrimmable>true</IsTrimmable>
+    <PackageId>IdbParser</PackageId>
+    <Version>0.1.0</Version>
+    <Description>Reads, edits and writes IDA Pro databases (.idb and .i64) and type libraries (.til). Native AOT and trim safe, memory mapped, clean-room implementation.</Description>
+    <PackageTags>ida;idb;i64;til;ida-pro;reverse-engineering;parser;aot</PackageTags>
+    <Authors>TGE</Authors>
+    <Copyright>TGE</Copyright>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PublishRepositoryUrl>false</PublishRepositoryUrl>
+    <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="System.IO.Hashing" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="IdbParser.Tests" />
