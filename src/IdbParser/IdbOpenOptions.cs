@@ -11,9 +11,10 @@ public sealed record IdbOpenOptions
     public long InMemoryLimit { get; init; } = 32L << 20;
 
     /// <summary>
-    /// After the B-tree has read this many bytes of pages, the pages of memory mapped sections are dropped
-    /// from the process's resident set. The OS keeps them in its file cache and maps them again on the next
-    /// access, so a scan of a large database stays small in RSS. 0 never drops them.
+    /// After this many bytes of a memory mapped section were read, its pages are dropped from the process's
+    /// resident set. The OS keeps them in its file cache and maps them again on the next access, so a scan of
+    /// a large database stays small in RSS, at the cost of system time for unmapping and refaults (a 3.1 GB
+    /// database walk: 77 MiB instead of 2.2 GiB, 30% slower). 0 never drops them.
     /// </summary>
     public long PageReleaseInterval { get; init; } = 64L << 20;
 
