@@ -43,6 +43,29 @@ public readonly record struct FunctionChunk(
     uint Color)
 {
     public bool IsTail => (Flags & FunctionFlags.Tail) != 0;
+
+    /// <summary>Frame word as stored; <see cref="FrameNode"/> is <see cref="Start"/> when this is start with the top byte set to 1.</summary>
+    public ulong FrameRaw { get; init; }
+
+    public ushort PointCount { get; init; }
+    public ushort RegisterVariableCount { get; init; }
+    public ushort LocalLabelCount { get; init; }
+    public ushort RegisterArgumentCount { get; init; }
+
+    /// <summary>Frame pointer delta (fpd).</summary>
+    public ulong FramePointerDelta { get; init; }
+
+    /// <summary>Tail chunks: the dw after the owner (referer count).</summary>
+    public ushort TailReferers { get; init; }
+
+    /// <summary>Tail chunks: the dd stored only when <see cref="TailReferers"/> is 0.</summary>
+    public uint? TailZeroValue { get; init; }
+
+    /// <summary>The record ends with the full flags as a dq; otherwise only the low 16 bits are stored.</summary>
+    public bool HasFullFlags { get; init; }
+
+    /// <summary>Bytes of the record consumed by the decoder; the rest of the raw value is not understood.</summary>
+    public int DecodedLength { get; init; }
 }
 
 /// <summary>Functions and their chunks from the '$ funcs' netnode.</summary>
@@ -108,6 +131,13 @@ public sealed class FunctionTable
         return referers;
     }
 
+    /// <summary>Stored '$ funcs' record of the chunk at <paramref name="start"/>.</summary>
+    public bool TryGetRaw(ulong start, out ReadOnlySpan<byte> raw)
+    {
+        raw = default;
+        return !funcs.IsDefault && funcs.TryGetSupval(start, out raw);
+    }
+
     /// <summary>Chunk that contains <paramref name="ea"/>.</summary>
     public bool TryFindChunk(ulong ea, out FunctionChunk chunk)
     {
@@ -169,37 +199,61 @@ public sealed class FunctionTable
             {
                 // The owner delta wraps when the tail lies below its owner.
                 ulong owner = (start - r.ReadEa(word)) & (word == 8 ? ulong.MaxValue : uint.MaxValue);
-                if (!r.IsAtEnd && r.ReadDw() == 0 && !r.IsAtEnd)
-                    r.ReadDd();
+                ushort referers = 0;
+                uint? zeroValue = null;
                 if (!r.IsAtEnd)
+                {
+                    referers = r.ReadDw();
+                    if (referers == 0 && !r.IsAtEnd)
+                        zeroValue = r.ReadDd();
+                }
+                bool tailFullFlags = !r.IsAtEnd;
+                if (tailFullFlags)
                     flags = r.ReadDq();
-                chunk = new FunctionChunk(start, end, (FunctionFlags)flags, owner, 0, 0, 0, 0, 0, uint.MaxValue);
+                chunk = new FunctionChunk(start, end, (FunctionFlags)flags, owner, 0, 0, 0, 0, 0, uint.MaxValue)
+                {
+                    TailReferers = referers,
+                    TailZeroValue = zeroValue,
+                    HasFullFlags = tailFullFlags,
+                    DecodedLength = r.Position,
+                };
                 return true;
             }
 
-            ulong frame = 0, frameSize = 0, argsSize = 0;
-            ushort savedRegs = 0, tails = 0;
+            ulong frameRaw = 0, frame = 0, frameSize = 0, argsSize = 0, fpd = 0;
+            ushort savedRegs = 0, tails = 0, points = 0, regVars = 0, labels = 0, regArgs = 0;
             uint color = uint.MaxValue;
+            bool fullFlags = false;
             if (!r.IsAtEnd)
             {
-                frame = r.ReadEa(word);
+                frameRaw = r.ReadEa(word);
                 ulong highBit = 1UL << (word * 8 - 8);
-                if (frame == (start | highBit))
-                    frame = start;
+                frame = frameRaw == (start | highBit) ? start : frameRaw;
                 frameSize = r.ReadEa(word);
                 savedRegs = r.ReadDw();
                 argsSize = r.ReadEa(word);
-                r.ReadDw(); // points
-                r.ReadDw(); // register variables
-                r.ReadDw(); // local labels
-                r.ReadDw(); // register arguments
+                points = r.ReadDw();
+                regVars = r.ReadDw();
+                labels = r.ReadDw();
+                regArgs = r.ReadDw();
                 color = r.ReadDd() - 1;
                 tails = r.ReadDw();
-                r.ReadEa(word); // frame pointer delta
-                if (!r.IsAtEnd)
+                fpd = r.ReadEa(word);
+                fullFlags = !r.IsAtEnd;
+                if (fullFlags)
                     flags = r.ReadDq();
             }
-            chunk = new FunctionChunk(start, end, (FunctionFlags)flags, start, frame, frameSize, savedRegs, argsSize, tails, color);
+            chunk = new FunctionChunk(start, end, (FunctionFlags)flags, start, frame, frameSize, savedRegs, argsSize, tails, color)
+            {
+                FrameRaw = frameRaw,
+                PointCount = points,
+                RegisterVariableCount = regVars,
+                LocalLabelCount = labels,
+                RegisterArgumentCount = regArgs,
+                FramePointerDelta = fpd,
+                HasFullFlags = fullFlags,
+                DecodedLength = r.Position,
+            };
             return true;
         }
         catch (InvalidDataException)
@@ -227,6 +281,9 @@ public ref struct FunctionChunkEnumerator
     public readonly FunctionChunkEnumerator GetEnumerator() => this;
 
     public FunctionChunk Current { get; private set; }
+
+    /// <summary>Stored record of <see cref="Current"/>.</summary>
+    public readonly ReadOnlySpan<byte> CurrentRaw => inner.Current.Value;
 
     public bool MoveNext()
     {

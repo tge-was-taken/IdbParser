@@ -26,6 +26,7 @@ public readonly ref struct EntryPoint(ulong ordinal, ulong address, ReadOnlySpan
 public sealed class EntryPointTable
 {
     internal const NetnodeTag ForwarderTag = (NetnodeTag)'F';
+    private const NetnodeTag OrderTag = (NetnodeTag)'I';
 
     private readonly Netnode node;
     private readonly ulong countIndex;
@@ -38,8 +39,50 @@ public sealed class EntryPointTable
 
     public bool IsPresent => !node.IsDefault;
 
+    /// <summary>Entry count as stored in A -1; null when absent.</summary>
+    public ulong? StoredCount => !node.IsDefault && node.TryGetAltval(countIndex, out ulong count) ? count : null;
+
     public EntryPointEnumerator GetEnumerator() =>
         node.IsDefault ? default : new EntryPointEnumerator(node, node.EnumerateTag(NetnodeTag.Alt), countIndex);
+
+    /// <summary>The `I` list: position n (from 1) and the key (ordinal or address) of the n-th entry.</summary>
+    public EntryOrderEnumerator EnumerateOrder() =>
+        node.IsDefault ? default : new EntryOrderEnumerator(node.EnumerateTag(OrderTag));
+}
+
+public readonly record struct EntryOrder(ulong Position, ulong Key);
+
+public ref struct EntryOrderEnumerator
+{
+    private NetnodeEnumerator inner;
+    private readonly bool active;
+
+    internal EntryOrderEnumerator(NetnodeEnumerator inner)
+    {
+        this.inner = inner;
+        active = true;
+    }
+
+    public readonly EntryOrderEnumerator GetEnumerator() => this;
+
+    public EntryOrder Current { get; private set; }
+
+    public bool MoveNext()
+    {
+        if (!active)
+            return false;
+        while (inner.MoveNext())
+        {
+            var record = inner.Current;
+            if (!record.HasIndex)
+                continue;
+            Current = new EntryOrder(record.Index, NetnodeKey.ReadLittleEndian(record.Value));
+            return true;
+        }
+        return false;
+    }
+
+    public void Dispose() => inner.Dispose();
 }
 
 public ref struct EntryPointEnumerator

@@ -369,7 +369,11 @@ output flags, 2 bytes, dw, 4 bytes, dd string type, dd string prefix length
 guessed), u8 cm, u8 sizeof int, bool, enum, u8 default alignment, u8 sizeof
 short, long, long long, long double. IDA 9.3 `inf_get_cc_id` and
 `inf_get_cc_cm` match these bytes (V:np_u VC, cm 0x51; ctdata 0x86 GNU
-guessed, cm 0x73). See TIL "Sizes and compiler" for their effect.
+guessed, cm 0x73). See TIL "Sizes and compiler" for their effect. After `cc`:
+dd new calling convention (only when version >= 920), dd abibits, dd appcall
+options ([rs] `id0/root_info.rs`; SDK `ida.hpp` idainfo field order). These end
+the record in all 36 packed samples (versions 700 to 920, V:all, RecordTests).
+The length-prefixed field is absent in all of them (bit 0x10000 set).
 
 ### Functions (`N$ funcs`)
 
@@ -383,7 +387,15 @@ Supval per function, index = start address, value = packed record ([rs]
 | flags (low 16 bits) | dw |
 | non-tail: frame node, frame size, saved regs size (dw), args size, then dw counts (points, regvars, labels, regargs), color + 1 (dd), tail count (dw), fpd (ea) | [rs] |
 | tail chunk: owner as `start - value` (ea), dw, then dd if that dw is 0; the subtraction wraps at the word size for tails below their owner | [rs], V:kernel32-v5.0 to v7.5 (tail 0x6890159F of 0x689021A1) |
-| optional full flags (dq) | [rs] |
+| optional full flags (dq); its low 16 bits equal the dw flags | [rs] |
+
+Frame node: a stored frame equal to `start | 1 << (word bits - 8)` means the
+function's own address ([rs] `id0/function.rs`); 8,337 of 90,223 non-tail
+records in 52 samples (all but Devil4 x2, default.exe) store it, all with full
+flags. Tail dw / dd pairs seen: dw 0 + dd 1 (23,625), dw 1 (33,947), dw 2 (73),
+dw 3 (25), dw > 3 (16); the dw is the referer count in [rs] naming (refqty),
+meaning of the dd unknown. Every `$ funcs` record of the 54 samples decodes to
+exactly its length (V:all, RecordTests).
 
 Function comments are on the `$ funcs` node itself: tag `C` (comment) and `R`
 (repeatable), index = function start, value = NUL-terminated text ([pidb]
@@ -412,6 +424,9 @@ V:np_u first fields):
 | selector | ea |
 | 16 default segment register values | ea each |
 | color | dd |
+
+All 16 register values and the color are present in every `$ segs` record of
+the 54 samples, and each record decodes to exactly its length (V:all, RecordTests).
 
 Name and class are string ids into `$ segstrings` (0 = none). Each `S` supval
 of `$ segstrings` is a record: `dd` first id, `dd` end id (exclusive), then for
@@ -445,7 +460,7 @@ wrote them; IDA 9.3 shows byte 0xCD of kernel32-v5.0 (idainfo 480) comment
 | S key | entry name, NUL-terminated | same, V:np_u (`wWinMainCRTStartup`) |
 | F key | forwarded symbol name | [rs] `id0/db.rs` |
 | A -1 | entry count | V:np_u (1) |
-| I n | address of the n-th entry (no +1), n from 1; not read by the code | V:np_u (`I 1` = 0x1400019C0) |
+| I n | key (ordinal, or address when the entry has no ordinal) of the n-th entry, n from 1 to A -1, LE word | [rs] `id0/function.rs` (`I` tag), V:np_u (`I 1` = 0x1400019C0, the address key), V:kernel32-v5.0 (`I` values are the ordinal keys) |
 
 ### Imports (`N$ imports`)
 
@@ -453,6 +468,7 @@ wrote them; IDA 9.3 shows byte 0xCD of kernel32-v5.0 (idainfo 480) comment
 |---|---|---|
 | A i | id of the module node of module i, i from 0 | [pidb] `analysis.py`, V:np_u (`A 0` = 0xFF0000000000004B, the GDI32 node) |
 | S i | module name | [py] `idbtool.py`, V:np_u (GDI32) |
+| A -1 | module count | V:np_u (56), V:kernel32-v5.0 (48); absent when there are no modules |
 
 Module node: `S address` = name for an import by name, `A ordinal` = address for
 an import by ordinal ([py] `idbtool.py`, V:np_u imports by name). [py] says the

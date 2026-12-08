@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 using IdbParser.Netnodes;
 
@@ -19,6 +20,17 @@ public readonly record struct Segment(
     ulong Selector,
     uint Color)
 {
+    /// <summary>Default segment register values as stored; <see cref="DefaultRegisterCount"/> of them are present.</summary>
+    public SegmentRegisters DefaultRegisters { get; init; }
+
+    public int DefaultRegisterCount { get; init; }
+
+    /// <summary>False when the record ends before the color field; <see cref="Color"/> is then uint.MaxValue.</summary>
+    public bool HasColor { get; init; }
+
+    /// <summary>Bytes of the record consumed by the decoder; the rest of the raw value is not understood.</summary>
+    public int DecodedLength { get; init; }
+
     /// <summary>Addressing width in bits: 16, 32 or 64.</summary>
     public int AddressBits => Bitness switch
     {
@@ -26,6 +38,19 @@ public readonly record struct Segment(
         1 => 32,
         _ => 64,
     };
+}
+
+[InlineArray(16)]
+public struct SegmentRegisters : IEquatable<SegmentRegisters>
+{
+    private ulong element;
+
+    public readonly bool Equals(SegmentRegisters other) =>
+        ((ReadOnlySpan<ulong>)this).SequenceEqual(other);
+
+    public override readonly bool Equals(object? obj) => obj is SegmentRegisters other && Equals(other);
+
+    public override readonly int GetHashCode() => this[0].GetHashCode();
 }
 
 /// <summary>Segments from the '$ segs' netnode; names from '$ segstrings' or, in old databases, name nodes.</summary>
@@ -70,6 +95,13 @@ public sealed class SegmentTable
         if (!segs.TryGetSupval(start, out var value) || !TryParse(value, store.WordSize, out segment))
             return false;
         return ea < segment.End;
+    }
+
+    /// <summary>Stored '$ segs' record of the segment at <paramref name="start"/>.</summary>
+    public bool TryGetRaw(ulong start, out ReadOnlySpan<byte> raw)
+    {
+        raw = default;
+        return !segs.IsDefault && segs.TryGetSupval(start, out raw);
     }
 
     public string? GetName(in Segment segment) => GetString(segment.NameId);
@@ -141,12 +173,19 @@ public sealed class SegmentTable
             uint bitness = r.ReadDd();
             uint type = r.ReadDd();
             ulong selector = r.ReadEa(word);
-            uint color = 0;
-            for (int i = 0; i < 16 && !r.IsAtEnd; i++)
-                r.ReadEa(word);
-            if (!r.IsAtEnd)
-                color = r.ReadDd();
-            segment = new Segment(start, start + size, name, cls, orgBase, flags, align, comb, perm, bitness, type, selector, color - 1);
+            var registers = new SegmentRegisters();
+            int count = 0;
+            for (; count < 16 && !r.IsAtEnd; count++)
+                registers[count] = r.ReadEa(word);
+            bool hasColor = !r.IsAtEnd;
+            uint color = hasColor ? r.ReadDd() : 0;
+            segment = new Segment(start, start + size, name, cls, orgBase, flags, align, comb, perm, bitness, type, selector, color - 1)
+            {
+                DefaultRegisters = registers,
+                DefaultRegisterCount = count,
+                HasColor = hasColor,
+                DecodedLength = r.Position,
+            };
             return true;
         }
         catch (InvalidDataException)
@@ -172,6 +211,9 @@ public ref struct SegmentEnumerator
     public readonly SegmentEnumerator GetEnumerator() => this;
 
     public Segment Current { get; private set; }
+
+    /// <summary>Stored record of <see cref="Current"/>.</summary>
+    public readonly ReadOnlySpan<byte> CurrentRaw => inner.Current.Value;
 
     public bool MoveNext()
     {

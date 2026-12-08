@@ -41,6 +41,9 @@ public sealed class ImportTable
 
     public bool IsPresent => !node.IsDefault;
 
+    /// <summary>Module count as stored in A -1; null when absent.</summary>
+    public ulong? StoredCount => !node.IsDefault && node.TryGetAltval(store.WordMask, out ulong count) ? count : null;
+
     public ImportModuleEnumerator GetEnumerator() =>
         node.IsDefault ? default : new ImportModuleEnumerator(node, node.EnumerateTag(NetnodeTag.Sup));
 
