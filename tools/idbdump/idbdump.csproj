@@ -5,6 +5,10 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Hex bytes. The default gen0 budget follows the L3 cache size and costs up to 35 MiB of RSS. -->
+    <IlcArg Include="--runtimeopt:GCgen0size=400000" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../../src/IdbParser/IdbParser.csproj" />
   </ItemGroup>
 </Project>
