@@ -294,29 +294,37 @@ public sealed unsafe class BTree
         long visited = 0;
         long indexPages = 0, leafPages = 0, indexRecords = 0, leafRecords = 0;
         int maxDepth = 0;
-        var stack = new Stack<(uint Page, int Depth)>();
-        stack.Push((RootPage, 1));
-        while (stack.TryPop(out var item))
+        // Level by level in page number order, so each mapped block is read once between releases.
+        var level = new List<uint> { RootPage };
+        var next = new List<uint>();
+        while (level.Count > 0)
         {
-            if (item.Depth > MaxDepth)
-                Page.ThrowCorrupt(item.Page, "tree deeper than the depth limit");
-            maxDepth = Math.Max(maxDepth, item.Depth);
-            if (++visited % 1024 == 0)
+            if (++maxDepth > MaxDepth)
+                Page.ThrowCorrupt(level[0], "tree deeper than the depth limit");
+            level.Sort();
+            foreach (uint number in level)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                reporter.Report(visited);
+                if (++visited % 1024 == 0)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    reporter.Report(visited);
+                }
+                var page = EnterPage(number);
+                if (page.IsLeaf)
+                {
+                    leafPages++;
+                    leafRecords += page.Count;
+                    continue;
+                }
+                indexPages++;
+                indexRecords += page.Count;
+                if (next.Count + page.Count + 1 > sectionPages)
+                    Page.ThrowCorrupt(number, "more child pages than the section holds");
+                for (int slot = 0; slot <= page.Count; slot++)
+                    next.Add(page.GetChildOfSlot(slot));
             }
-            var page = EnterPage(item.Page);
-            if (page.IsLeaf)
-            {
-                leafPages++;
-                leafRecords += page.Count;
-                continue;
-            }
-            indexPages++;
-            indexRecords += page.Count;
-            for (int slot = 0; slot <= page.Count; slot++)
-                stack.Push((page.GetChildOfSlot(slot), item.Depth + 1));
+            (level, next) = (next, level);
+            next.Clear();
         }
         reporter.Finish();
         return new BTreeStats(maxDepth, indexPages, leafPages, indexRecords, leafRecords);
