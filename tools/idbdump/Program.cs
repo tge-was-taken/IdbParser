@@ -39,6 +39,8 @@ internal sealed record DumpOptions(string Path, DumpCommand Command, string? Arg
 
     public bool ShowProgress { get; init; }
 
+    public long PageReleaseInterval { get; init; } = IdbOpenOptions.Default.PageReleaseInterval;
+
     /// <summary>Edit script applied after open, before the command.</summary>
     public string? EditScript { get; init; }
 
@@ -96,6 +98,7 @@ internal static class DumpTool
           --rebuild-id0     with --write: write ID0 as a new packed B-tree
           --compress KIND   with --write: none, zlib (v6) or zstd (v910); default keeps the input's
           --edit FILE       apply an edit script first (see scripts/groundtruth/edits.py)
+          --release-mib N   drop mapped pages from RSS after N MiB read (default 64, 0 never)
           --progress        print progress of decompression, writes, checksums and page walks to stderr
         Ctrl+C cancels; a cancelled --write leaves no output file.
         """;
@@ -131,7 +134,7 @@ internal static class DumpTool
                 TypeDump.Print(til, output, options);
                 return 0;
             }
-            using var idb = await IdbFile.OpenAsync(options.Path, new IdbOpenOptions { TempDirectory = options.TempDirectory, TilDirectory = options.TilDirectory }, progress, options.Cancel).ConfigureAwait(false);
+            using var idb = await IdbFile.OpenAsync(options.Path, new IdbOpenOptions { TempDirectory = options.TempDirectory, TilDirectory = options.TilDirectory, PageReleaseInterval = options.PageReleaseInterval }, progress, options.Cancel).ConfigureAwait(false);
             if (options.EditScript is not null)
                 Console.Error.WriteLine($"applied {EditScript.Apply(idb, options.EditScript)} edits");
             switch (options.Command)
@@ -209,6 +212,7 @@ internal static class DumpTool
         string? tilFolder = null;
         var write = new IdbWriteOptions();
         bool showProgress = false;
+        long releaseInterval = IdbOpenOptions.Default.PageReleaseInterval;
         string? editScript = null;
         for (int i = 1; i < args.Length; i++)
         {
@@ -316,6 +320,9 @@ internal static class DumpTool
                 case "--progress":
                     showProgress = true;
                     break;
+                case "--release-mib" when i + 1 < args.Length:
+                    releaseInterval = long.Parse(args[++i], CultureInfo.InvariantCulture) << 20;
+                    break;
                 case "--edit" when i + 1 < args.Length:
                     editScript = args[++i];
                     break;
@@ -323,7 +330,7 @@ internal static class DumpTool
                     return null;
             }
         }
-        return new DumpOptions(path, command, argument, limit, temp, tilFolder) { Write = write, ShowProgress = showProgress, EditScript = editScript };
+        return new DumpOptions(path, command, argument, limit, temp, tilFolder) { Write = write, ShowProgress = showProgress, EditScript = editScript, PageReleaseInterval = releaseInterval };
     }
 
     private static void PrintSummary(IdbFile idb, TextWriter output, IProgress<IdbProgress>? progress, CancellationToken cancel)
