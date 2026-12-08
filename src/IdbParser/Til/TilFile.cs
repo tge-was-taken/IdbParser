@@ -230,6 +230,9 @@ public sealed unsafe class TilFile : IDisposable
         return decoded[index] ??= Decode(Types[index]);
     }
 
+    /// <summary>The type at <paramref name="index"/>, decoded again unless <see cref="GetType"/> has cached it; the result is not cached.</summary>
+    internal TilType PeekType(int index) => decoded?[index] ?? Decode(Types[index]);
+
     /// <summary>Size and alignment of the type at <paramref name="index"/>, computed once.</summary>
     internal ref TypeLayout.CachedLayout GetLayoutSlot(int index)
     {

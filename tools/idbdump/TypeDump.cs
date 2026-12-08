@@ -146,7 +146,7 @@ internal static class TypeDump
     {
         try
         {
-            long size = TypeLayout.GetSize(til, til.GetType(index));
+            long size = TypeLayout.GetSize(til, index);
             return size < 0 ? "-" : size.ToString(CultureInfo.InvariantCulture);
         }
         catch (InvalidDataException)

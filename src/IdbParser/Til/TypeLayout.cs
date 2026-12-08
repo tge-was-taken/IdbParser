@@ -8,6 +8,9 @@ public static class TypeLayout
     /// <summary>Size in bytes, or -1 for functions, void and unresolved references.</summary>
     public static long GetSize(TilFile til, TilType type) => GetLayout(til, type, 0).Size;
 
+    /// <summary>Size of the type at <paramref name="index"/> in <see cref="TilFile.Types"/>; the layout is cached, the decoded type is not.</summary>
+    public static long GetSize(TilFile til, int index) => GetReferencedLayout(til, index, 0).Size;
+
     /// <summary>Alignment in bytes (at least 1).</summary>
     public static int GetAlignment(TilFile til, TilType type) => GetLayout(til, type, 0).Alignment;
 
@@ -59,7 +62,7 @@ public static class TypeLayout
         ref var slot = ref owner.GetLayoutSlot(index);
         if (Volatile.Read(ref slot.IsSet))
             return slot.Value;
-        var layout = GetLayout(owner, owner.GetType(index), depth + 1);
+        var layout = GetLayout(owner, owner.PeekType(index), depth + 1);
         slot.Value = layout;
         Volatile.Write(ref slot.IsSet, true);
         return layout;
