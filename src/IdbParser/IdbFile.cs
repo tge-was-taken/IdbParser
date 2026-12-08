@@ -274,7 +274,7 @@ public sealed unsafe partial class IdbFile : IDisposable
 
     public FunctionTable Functions => GetOrCreate(ref functions, () => new FunctionTable(Netnodes, Info.TextEncoding, Info.NetDelta));
 
-    public NameTable Names => GetOrCreate(ref names, () => new NameTable(Netnodes, GetSection(SectionKind.Nam), Info.NetDelta, () => Flags));
+    public NameTable Names => GetOrCreate(ref names, () => new NameTable(Netnodes, GetSection(SectionKind.Nam), Info.NetDelta, () => Flags, Info.DatabaseVersion >= DirTree.FirstVersion));
 
     public CommentTable Comments => GetOrCreate(ref comments, () => new CommentTable(Netnodes, Info.NetDelta, Info.TextEncoding, () => Flags));
 

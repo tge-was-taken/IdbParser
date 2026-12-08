@@ -41,6 +41,7 @@ Facts marked only with a source tag have no sample that confirms them.
 | mssdk64 | 9.3 | | | stock `.til`, zipped buckets |
 | Devil4.v910z | 9.3 | IDA2 | v910, zstd | a Devil4 copy loaded and saved by idat 9.3 `-P+` |
 | ctdata-types | 9.3 | IDA2 | v910 | a ctdata copy with 20 structs added by idat 9.3 (names with non-ASCII bytes) |
+| np_u-dt | 9.3 | IDA2 | v910 | an np_u copy with names folders `/A`, `/A/B`, `/C` made by idat 9.3 (`edits.py` mkdir and move) |
 
 IDA 9.3 load tests run idat in batch mode on copies written by idbparser or
 changed in one field (`scripts/groundtruth/validate.sh`, `mutate.cs`); "I:name"
@@ -502,7 +503,7 @@ NAM, ID2 and every name/comment record equal idbparser's typed edits byte for by
 | FF_REF implies FF_LABL on heads without a name (exceptions only in kernel32 v5-v7.6, default.exe, SLUS: 1 to 85 each) | V:all 54 |
 | Long names get id = highest + 1 (np_u: 2), `N` value `00` + BE id, blob at `S id*256` of node 0xFF..00 | I:np_u |
 | No aflags change on rename/delete | I:np_u |
-| `$ dirtree/names` (IDA 7.5+ names folder tree) blob at S 0: for np_u `01 00 00 00 04`, dw count, count x ea delta (two dd), then `00` and the count again (meaning of the 04, 00 and repeat unknown); root entries are the NAM addresses. IDA does not sync it with NAM on load (stale entries show as empty paths, new names are missing), but rebuilds it from the names when the node is missing | I:np_u |
+| `$ dirtree/names` (names folder tree, see Folder trees) is not synced with NAM by IDA on load (stale entries show as empty paths, new names are missing), but rebuilt from the names, without user folders, when the node is missing. `set_name` links the address into the root folder, also when another folder already holds it (then it is in both); deleting a name unlinks it from its folder, which stays even when empty | I:np_u, I:np_u-dt |
 
 Text encoding: comment strings are UTF-8 in databases with idainfo version 700
 and later. Older databases store them in the OEM code page of the machine that
@@ -534,6 +535,33 @@ uses it as is.
 
 Other netnodes seen in [rs]: `$ fileregions`, `$ segregs`, `$ patches`,
 `$ dirtree/*` (9.x folder trees).
+
+### Folder trees (`N$ dirtree/*`)
+
+IDA 7.5+ keeps the folders of its list views (`names`, `funcs`, `imports`,
+`tinfos`, `structs`, `enums`, `bpts`, `bookmarks_*`) in one node per view
+([sdk dirtree.hpp] names the views; the layout below is observed). Folder i is
+a blob on `S i * 0x10000`; folder 0 is the root (V:np_u-dt, made by IDA 9.3
+`dirtree_t.mkdir` and `rename` on an np_u copy: `/A` at `S 0x10000`, `/A/B`
+at `S 0x20000`, `/C` at `S 0x30000`). Folder record, IDA 7.7+ form:
+
+| Field | Encoding |
+|---|---|
+| version | u8, 1 |
+| name | bytes + NUL; empty for the root |
+| parent | dq, folder index (0 for the root and its children) |
+| flags | dd: 4 in IDA 9.x saves, 0 in the IDA 7.7 sample (Devil4, whose root entries are not in ascending order); meaning unknown |
+| count | dd, number of entries |
+| entries | count dq deltas: entry value = previous value + delta (mod 2^64), starting from 0. A value is a folder index for a subfolder, an inode otherwise (the address for `names` and `funcs`, the ordinal for `tinfos`) |
+| runs | dd run lengths alternating subfolders and inodes, subfolders first, until they add up to count; a single `00` when count is 0 |
+
+IDA 9.3 keeps entries in ascending value order, so subfolders (small indexes)
+come first and the runs are usually `<subfolders> <inodes>` (V:np_u-dt: root
+`01 00 00 00 04 86 97 01 00 02 00 ...` = 1687 entries, folders 1 and 3, then
+addresses; trailer `02 86 95`). All 7.7+ records of the samples re-encode to
+the same bytes with shortest-form packed integers (V:all samples with
+database version 770+). IDA 7.6 and older records have no flags field and a
+different entry encoding (V:kernel32-v7.6.idb, default.exe.idb; not read).
 
 ### Address nodes
 

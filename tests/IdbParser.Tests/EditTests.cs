@@ -43,7 +43,11 @@ public class EditTests
             foreach (var result in edited.VerifyChecksums())
                 await Assert.That(result.Status).IsEqualTo(ChecksumStatus.Match);
             await plan.Check(edited, edited.Names, edited.Comments, edited.Flags, edited.Functions, stored);
-            await Assert.That(edited.Netnodes.TryGetNode("$ dirtree/names", out _)).IsFalse();
+            bool hadTree = stored.Netnodes.TryGetNode("$ dirtree/names", out _);
+            bool readable = stored.Info.DatabaseVersion >= DirTree.FirstVersion;
+            await Assert.That(edited.Netnodes.TryGetNode("$ dirtree/names", out _)).IsEqualTo(hadTree && readable);
+            if (hadTree && readable)
+                await Assert.That(plan.IsNameTreeUpdated(edited)).IsTrue();
         }
     }
 
@@ -224,6 +228,16 @@ public class EditTests
                 idb.Comments.SetComment(commented, null, false);
             if (function != 0)
                 idb.Functions.SetComment(function, "function\nsecond line", false);
+        }
+
+        /// <summary>Set names are in the root folder, the deleted one is in no folder.</summary>
+        public bool IsNameTreeUpdated(IdbFile idb)
+        {
+            idb.Netnodes.TryGetNode("$ dirtree/names", out var node);
+            if (!DirTree.TryLoad(node, out var tree))
+                return false;
+            bool InRoot(ulong ea) => tree.FindFolders(ea).Any(folder => folder.Index == 0);
+            return InRoot(plain) && InRoot(dummy) && InRoot(renamed) && tree.FindFolders(deleted).Count == 0;
         }
 
         public async Task Check(IdbFile idb, NameTable names, CommentTable comments, FlagTable flags, FunctionTable functions, IdbFile? stored)

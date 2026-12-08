@@ -46,10 +46,14 @@ public sealed class NameTable
     private SortedSet<ulong>? added;
     private SortedSet<ulong>? removed;
     private ListEdits? listEdits;
+    private readonly bool foldersReadable;
+    private DirTree? nameTree;
+    private int nameTreeVersion;
 
-    internal NameTable(NetnodeStore store, Section? nam, ulong netDelta, Func<FlagTable> getFlags)
+    internal NameTable(NetnodeStore store, Section? nam, ulong netDelta, Func<FlagTable> getFlags, bool foldersReadable)
     {
         this.store = store;
+        this.foldersReadable = foldersReadable;
         this.nam = nam;
         this.netDelta = netDelta;
         this.getFlags = getFlags;
@@ -114,9 +118,9 @@ public sealed class NameTable
     /// <summary>
     /// Sets the name of <paramref name="ea"/> (a user name in IDA's terms) and lists it in NAM.
     /// Sets FF_NAME and clears FF_LABL in the flags. Names over 511 bytes are stored as long names.
-    /// A change to the NAM list deletes `$ dirtree/names`; IDA rebuilds that folder tree on load,
-    /// so user folders in the names view are lost. Throws when the name is used by another address or <paramref name="ea"/> has no flags or is
-    /// a tail byte.
+    /// The address goes to the root of the names folder tree, also when it is in another folder
+    /// already (IDA's set_name does the same). Throws when the name is used by another address or
+    /// <paramref name="ea"/> has no flags or is a tail byte.
     /// </summary>
     public void SetName(ulong ea, ReadOnlySpan<byte> name)
     {
@@ -125,17 +129,22 @@ public sealed class NameTable
         var flags = getFlags();
         if (!flags.TryGetFlags(ea, out uint current) || ByteFlags.IsTail(current))
             throw new InvalidOperationException($"0x{ea:X} is not an item head");
-        store.GetNode(ea + netDelta).SetName(name);
+        var node = store.GetNode(ea + netDelta);
+        bool wasListed = IsListed(ea);
+        bool same = wasListed && node.TryGetResolvedName(out var oldName) && oldName.SequenceEqual(name);
+        node.SetName(name);
         flags.UpdateFlags(ea, ByteFlags.HasDummyName, ByteFlags.HasName);
         SetListed(ea, true);
+        if (!same)
+            UpdateNameTree(ea, true, !wasListed);
     }
 
     public void SetName(ulong ea, string name) => SetName(ea, Encoding.UTF8.GetBytes(name));
 
     /// <summary>
-    /// Deletes the name of <paramref name="ea"/> and its NAM entry. FF_NAME stays when the address
-    /// has a local name; FF_LABL (dummy name) is set when it has xrefs or starts a function.
-    /// Returns false when there was no name.
+    /// Deletes the name of <paramref name="ea"/>, its NAM entry and its names folder tree entries.
+    /// FF_NAME stays when the address has a local name; FF_LABL (dummy name) is set when it has
+    /// xrefs or starts a function. Returns false when there was no name.
     /// </summary>
     public bool DeleteName(ulong ea)
     {
@@ -152,7 +161,9 @@ public sealed class NameTable
             bool dummy = (current & ByteFlags.HasXrefs) != 0 || (ByteFlags.IsCode(current) && (current & ByteFlags.FunctionStart) != 0);
             flags.UpdateFlags(ea, clear, dummy ? ByteFlags.HasDummyName : 0);
         }
+        bool wasListed = IsListed(ea);
         SetListed(ea, false);
+        UpdateNameTree(ea, false, wasListed);
         return true;
     }
 
@@ -160,9 +171,6 @@ public sealed class NameTable
     {
         if (IsListed(ea) == listed)
             return;
-        // IDA does not sync its names folder tree with NAM on load, but rebuilds it when the node is missing.
-        if (store.TryGetNode(NameTreeNode, out var tree))
-            tree.Delete();
         FindStored(ea, out bool stored);
         added ??= [];
         removed ??= [];
@@ -180,6 +188,30 @@ public sealed class NameTable
             removed.Add(ea);
         }
         listEdits = null;
+    }
+
+    // IDA does not sync the names folder tree with NAM on load. A tree in a form not read here is
+    // deleted on a NAM change instead; IDA rebuilds it from NAM, without user folders.
+    private void UpdateNameTree(ulong ea, bool listed, bool listChanged)
+    {
+        if (!store.TryGetNode(NameTreeNode, out var node))
+            return;
+        if (nameTree is null || nameTreeVersion != store.ChangeVersion)
+        {
+            if (!foldersReadable || !DirTree.TryLoad(node, out nameTree))
+            {
+                nameTree = null;
+                if (listChanged)
+                    node.Delete();
+                return;
+            }
+        }
+        if (listed)
+            nameTree.AddToRoot(ea);
+        else
+            nameTree.Remove(ea);
+        nameTree.Save();
+        nameTreeVersion = store.ChangeVersion;
     }
 
     private ListEdits? GetListEdits()
