@@ -1,0 +1,40 @@
+namespace IdbParser;
+
+/// <summary>
+/// Uncompressed bytes of one section. Spans returned here point into mapped or native memory
+/// and are valid until the owning <see cref="IdbFile"/> is disposed.
+/// </summary>
+public sealed unsafe class Section
+{
+    private readonly byte* data;
+
+    internal Section(SectionKind kind, byte* data, long length)
+    {
+        Kind = kind;
+        this.data = data;
+        Length = length;
+    }
+
+    public SectionKind Kind { get; }
+    public long Length { get; }
+
+    internal byte* Pointer => data;
+
+    public ReadOnlySpan<byte> GetSpan(long offset, int length)
+    {
+        if ((ulong)offset > (ulong)Length || (ulong)length > (ulong)(Length - offset))
+            ThrowOutOfRange(offset, length);
+        return new ReadOnlySpan<byte>(data + offset, length);
+    }
+
+    /// <summary>The whole section; throws if it is 2 GiB or larger.</summary>
+    public ReadOnlySpan<byte> AsSpan()
+    {
+        if (Length > int.MaxValue)
+            throw new InvalidOperationException($"{Kind} section is {Length} bytes, too large for one span");
+        return new ReadOnlySpan<byte>(data, (int)Length);
+    }
+
+    private void ThrowOutOfRange(long offset, int length) =>
+        throw new InvalidDataException($"{Kind}: range 0x{offset:X}+0x{length:X} outside section of 0x{Length:X} bytes");
+}
