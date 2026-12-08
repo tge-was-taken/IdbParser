@@ -166,6 +166,21 @@ public sealed unsafe class BTree
         return length;
     }
 
+    /// <summary>Every page of the section with its kind, page 0 included.</summary>
+    public PageEnumerator EnumeratePages() => new(this, GetFreePageList());
+
+    /// <summary>Pages listed in the free-page directory, the directory page itself not counted.</summary>
+    public int FreePageCount => GetFreePageList().Length;
+
+    private ReadOnlySpan<uint> GetFreePageList()
+    {
+        if (FirstFreePage == 0 || !format.HasFreeDirectory)
+            return [];
+        if (FirstFreePage >= sectionPages)
+            throw new InvalidDataException("ID0 free-page directory outside the section");
+        return PageEnumerator.GetFreePageList(new ReadOnlySpan<byte>(GetPagePointer(FirstFreePage), PageSize));
+    }
+
     public BTreeCursor CreateCursor() => new(this);
 
     internal BTreeCursor RentCursor() => Interlocked.Exchange(ref cachedCursor, null) ?? new BTreeCursor(this);

@@ -258,8 +258,8 @@ default.exe 6,005,172, ctdata 1,051).
 
 ### Free pages
 
-Page `first free page` of the header is a free-page directory: u32 count, u32
-0, then `count` u32 page numbers in no particular order. Every page it lists
+In B-tree 2.0 and 1.6 (1.5 has no sample), page `first free page` of the header
+is a free-page directory: u32 count, u32 0, then `count` u32 page numbers in no particular order. Every page it lists
 holds u32 0, u32 directory page number, then zero bytes. Directory entries past
 `count` may hold stale page numbers (np_u page 175: count 4, pages 90, 97, 30,
 353, then a stale 10). The directory page and the listed pages are exactly the

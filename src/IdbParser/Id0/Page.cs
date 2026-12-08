@@ -13,12 +13,13 @@ public enum BTreeVersion : byte
 /// <summary>Field layout of B-tree pages for one version (spec: ID0 B-tree, Page).</summary>
 internal sealed class PageFormat
 {
-    public static readonly PageFormat V15 = new(countOffset: 2, widePageNumbers: false, indexEntrySize: 4, leafEntrySize: 4, wideIndent: false, entryOffsetPosition: 2, recordPrefix: 1);
-    public static readonly PageFormat V16 = new(countOffset: 4, widePageNumbers: true, indexEntrySize: 6, leafEntrySize: 6, wideIndent: false, entryOffsetPosition: 4, recordPrefix: 1);
-    public static readonly PageFormat V20 = new(countOffset: 4, widePageNumbers: true, indexEntrySize: 6, leafEntrySize: 6, wideIndent: true, entryOffsetPosition: 4, recordPrefix: 0);
+    public static readonly PageFormat V15 = new(countOffset: 2, widePageNumbers: false, indexEntrySize: 4, leafEntrySize: 4, wideIndent: false, entryOffsetPosition: 2, recordPrefix: 1, hasFreeDirectory: false);
+    public static readonly PageFormat V16 = new(countOffset: 4, widePageNumbers: true, indexEntrySize: 6, leafEntrySize: 6, wideIndent: false, entryOffsetPosition: 4, recordPrefix: 1, hasFreeDirectory: true);
+    public static readonly PageFormat V20 = new(countOffset: 4, widePageNumbers: true, indexEntrySize: 6, leafEntrySize: 6, wideIndent: true, entryOffsetPosition: 4, recordPrefix: 0, hasFreeDirectory: true);
 
-    private PageFormat(int countOffset, bool widePageNumbers, int indexEntrySize, int leafEntrySize, bool wideIndent, int entryOffsetPosition, int recordPrefix)
+    private PageFormat(int countOffset, bool widePageNumbers, int indexEntrySize, int leafEntrySize, bool wideIndent, int entryOffsetPosition, int recordPrefix, bool hasFreeDirectory)
     {
+        HasFreeDirectory = hasFreeDirectory;
         CountOffset = countOffset;
         EntriesOffset = countOffset + 2;
         WidePageNumbers = widePageNumbers;
@@ -46,6 +47,9 @@ internal sealed class PageFormat
 
     /// <summary>Bytes before the key length of each record (a zero byte in 1.5 and 1.6).</summary>
     public int RecordPrefix { get; }
+
+    /// <summary>The free-page directory layout is known (no 1.5 sample).</summary>
+    public bool HasFreeDirectory { get; }
 
     public static PageFormat Get(BTreeVersion version) => version switch
     {
@@ -108,6 +112,62 @@ internal readonly ref struct Page
     {
         GetRecord(entry, out _, out _, out int valueStart, out int valueLength);
         return data.Slice(valueStart, valueLength);
+    }
+
+    /// <summary>Offset of the tail entry that follows the last entry.</summary>
+    public int TailOffset => format.EntriesOffset + Count * (IsLeaf ? format.LeafEntrySize : format.IndexEntrySize);
+
+    /// <summary>First field of the tail entry, meaning unknown: u32, u16 in 1.5.</summary>
+    public uint TailWord
+    {
+        get
+        {
+            var tail = GetTail();
+            return format.WidePageNumbers ? BinaryPrimitives.ReadUInt32LittleEndian(tail) : BinaryPrimitives.ReadUInt16LittleEndian(tail);
+        }
+    }
+
+    /// <summary>Free-space offset of the tail entry; equals the lowest record offset in all samples.</summary>
+    public int FreeOffset => BinaryPrimitives.ReadUInt16LittleEndian(GetTail()[format.EntryOffsetPosition..]);
+
+    /// <summary>Page offset of the record of <paramref name="entry"/>, before the 1.x prefix byte.</summary>
+    public int GetRecordOffset(int entry)
+    {
+        int entrySize = IsLeaf ? format.LeafEntrySize : format.IndexEntrySize;
+        return BinaryPrimitives.ReadUInt16LittleEndian(data[(format.EntriesOffset + entry * entrySize + format.EntryOffsetPosition)..]);
+    }
+
+    /// <summary>Bytes of the record of <paramref name="entry"/>: prefix, key and value with their lengths.</summary>
+    public int GetRecordLength(int entry)
+    {
+        GetRecord(entry, out _, out _, out int valueStart, out int valueLength);
+        return valueStart + valueLength - GetRecordOffset(entry);
+    }
+
+    /// <summary>
+    /// Leaf run field (spec: ID0 B-tree, Page): u16 in 2.0, u8 in 1.6; in 1.5 the u8 after the
+    /// indent, meaning unknown.
+    /// </summary>
+    public int GetRun(int entry)
+    {
+        int p = format.EntriesOffset + entry * format.LeafEntrySize;
+        return format.WideIndent ? BinaryPrimitives.ReadUInt16LittleEndian(data[(p + 2)..]) : data[p + 1];
+    }
+
+    /// <summary>The u16 after the run byte of a 1.6 leaf entry (0 in all samples); 0 for other versions.</summary>
+    public int GetLeafPadding(int entry)
+    {
+        if (format.WideIndent || !format.WidePageNumbers)
+            return 0;
+        return BinaryPrimitives.ReadUInt16LittleEndian(data[(format.EntriesOffset + entry * format.LeafEntrySize + 2)..]);
+    }
+
+    private ReadOnlySpan<byte> GetTail()
+    {
+        int tail = TailOffset;
+        if (tail + format.EntryOffsetPosition + 2 > data.Length)
+            ThrowCorrupt(Number, "tail entry outside page");
+        return data[tail..];
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
