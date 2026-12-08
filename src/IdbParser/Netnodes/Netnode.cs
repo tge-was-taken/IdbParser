@@ -261,7 +261,7 @@ public readonly struct Netnode
         reference[0] = NetnodeKey.NamePrefix;
         reference[1] = 0;
         NetnodeKey.WriteWord(reference[2..], nameId, word);
-        store.GetNode(store.InternalNodeBase).SetBlob(nameId * NetnodeStore.LongNameIndexStride, NetnodeTag.Sup, name);
+        store.GetNode(store.GetOrCreateLongNameNodeId()).SetBlob(nameId * NetnodeStore.LongNameIndexStride, NetnodeTag.Sup, name);
         SetTagRecord(NetnodeTag.Name, reference[1..(2 + word)]);
         Overlay.Set(reference[..(2 + word)], nodeId[..word]);
     }
@@ -286,7 +286,7 @@ public readonly struct Netnode
             ulong nameId = NetnodeKey.ReadWord(name[1..], word);
             name.CopyTo(key[1..]);
             length = 1 + name.Length;
-            store.GetNode(store.InternalNodeBase).DeleteBlob(nameId * NetnodeStore.LongNameIndexStride, NetnodeTag.Sup);
+            store.GetNode(store.GetLongNameNodeId()).DeleteBlob(nameId * NetnodeStore.LongNameIndexStride, NetnodeTag.Sup);
         }
         else
         {

@@ -12,6 +12,14 @@ public sealed class NetnodeStore
     internal const ulong LongNameIndexStride = 256;
 
     private static ReadOnlySpan<byte> MaxNodeKey => "$ MAX NODE"u8;
+    private static ReadOnlySpan<byte> MaxLinkKey => "$ MAX LINK"u8;
+    private static ReadOnlySpan<byte> NetDescKey => "$ NET DESC"u8;
+
+    // `$ NET DESC`: 8-byte header (1, word size, zeros), then words: root node, long name node,
+    // max node, max link.
+    private const int NetDescHeaderLength = 8;
+    private const int NetDescLongNameNode = 1;
+    private const int NetDescMaxNode = 2;
 
     public NetnodeStore(BTree tree, int wordSize)
     {
@@ -58,11 +66,11 @@ public sealed class NetnodeStore
     public static bool IsLongNameReference(ReadOnlySpan<byte> nameValue, int wordSize) =>
         nameValue.Length == 1 + wordSize && nameValue[0] == 0;
 
-    /// <summary>Long name text: blob at node InternalNodeBase, tag 'S', starting at index name id * 256.</summary>
+    /// <summary>Long name text: blob on the long name node, tag 'S', starting at index name id * 256.</summary>
     public byte[] GetLongName(ReadOnlySpan<byte> nameReference)
     {
         ulong nameId = NetnodeKey.ReadWord(nameReference[1..], WordSize);
-        return GetNode(InternalNodeBase).GetBlob(nameId * LongNameIndexStride, NetnodeTag.Sup);
+        return GetNode(GetLongNameNodeId()).GetBlob(nameId * LongNameIndexStride, NetnodeTag.Sup);
     }
 
     public bool TryGetNodeId(string name, out ulong id)
@@ -95,12 +103,13 @@ public sealed class NetnodeStore
     private bool TryGetLongNameNodeId(scoped ReadOnlySpan<byte> name, out ulong id)
     {
         Span<byte> prefix = [NetnodeKey.NamePrefix, 0];
+        var longNames = GetNode(GetLongNameNodeId());
         foreach (var record in Tree.EnumeratePrefix(prefix))
         {
             if (record.Key.Length != 2 + WordSize)
                 continue;
             ulong nameId = NetnodeKey.ReadWord(record.Key[2..], WordSize);
-            var text = Netnode.TrimNul(GetNode(InternalNodeBase).GetBlob(nameId * LongNameIndexStride, NetnodeTag.Sup));
+            var text = Netnode.TrimNul(longNames.GetBlob(nameId * LongNameIndexStride, NetnodeTag.Sup));
             if (text.SequenceEqual(name))
             {
                 id = NetnodeKey.ReadLittleEndian(record.Value);
@@ -132,7 +141,46 @@ public sealed class NetnodeStore
         Span<byte> value = stackalloc byte[8];
         int length = Database.RecordWriter.WriteAltval(id, WordSize, value);
         Tree.GetOrCreateOverlay().Set(MaxNodeKey, value[..length]);
+        if (Tree.TryGetValue(NetDescKey, out var desc) && desc.Length == NetDescHeaderLength + 4 * WordSize)
+        {
+            byte[] updated = desc.ToArray();
+            value[..WordSize].CopyTo(updated.AsSpan(NetDescHeaderLength + NetDescMaxNode * WordSize));
+            Tree.GetOrCreateOverlay().Set(NetDescKey, updated);
+        }
         return node;
+    }
+
+    /// <summary>
+    /// Node holding long name blobs: the `$ NET DESC` field, else InternalNodeBase. IDA 9 ignores
+    /// InternalNodeBase on databases without `$ NET DESC` (spec: long names).
+    /// </summary>
+    internal ulong GetLongNameNodeId()
+    {
+        if (Tree.TryGetValue(NetDescKey, out var desc) && desc.Length == NetDescHeaderLength + 4 * WordSize)
+            return NetnodeKey.ReadLittleEndian(desc.Slice(NetDescHeaderLength + NetDescLongNameNode * WordSize, WordSize));
+        return InternalNodeBase;
+    }
+
+    /// <summary>
+    /// Long name node for a new long name. A database without `$ NET DESC` gets one with a new
+    /// long name node, as IDA 9 writes when it opens such a database.
+    /// </summary>
+    internal ulong GetOrCreateLongNameNodeId()
+    {
+        if (Tree.TryGetValue(NetDescKey, out _))
+            return GetLongNameNodeId();
+        if (!TryGetRootNodeId(out ulong root))
+            throw new InvalidDataException("ID0 has no Root Node");
+        ulong longNameNode = CreateNode().Id;
+        ulong maxLink = Tree.TryGetValue(MaxLinkKey, out var link) ? NetnodeKey.ReadLittleEndian(link) : 0;
+        byte[] desc = new byte[NetDescHeaderLength + 4 * WordSize];
+        desc[0] = 1;
+        desc[1] = (byte)WordSize;
+        ulong[] words = [root, longNameNode, longNameNode, maxLink];
+        for (int i = 0; i < words.Length; i++)
+            Database.RecordWriter.WriteAltval(words[i], WordSize, desc.AsSpan(NetDescHeaderLength + i * WordSize));
+        Tree.GetOrCreateOverlay().Set(NetDescKey, desc);
+        return longNameNode;
     }
 
     public Netnode CreateNode(string name)

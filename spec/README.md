@@ -305,7 +305,7 @@ netnode.hpp] [idbutil]).
 
 | Key | Value | Src |
 |---|---|---|
-| `$ MAX LINK`, `$ MAX NODE`, `$ NET DESC` | bookkeeping; `$ MAX NODE` = last internal node id handed out (LE word; the node exists, no internal node id is higher; ids above it are address nodes like 0xFFFF8000) | [idbutil], V:np_u (0xFF..0F7F is `$ idaclang`), all 54 samples |
+| `$ MAX LINK`, `$ MAX NODE`, `$ NET DESC` | bookkeeping; `$ MAX NODE` = last internal node id handed out (LE word; the node exists, no internal node id is higher; ids above it are address nodes like 0xFFFF8000). `$ NET DESC` = 8-byte header (`01`, word size, 6 zero bytes), then LE words: root node, long name node, max node (equal to `$ MAX NODE`), max link (0 in all samples, as is `$ MAX LINK`); IDA 6.8+ (V:kernel32 v6.8 to v7.6, all v910 samples) | [idbutil], V:np_u (0xFF..0F7F is `$ idaclang`), all 54 samples |
 | `N` + name | node id for that name (LE word). Internal nodes (`NRoot Node`, `N$ funcs`) and address labels (`NwWinMain` -> 0x1400101D8) | [idbutil], V:np_u |
 | `.` + node id (BE word) + tag (u8) | netnode value or name | [sdk netnode.hpp], V:np_u |
 | `.` + node id + tag + index (BE word) | altval, supval, other array tags | [sdk netnode.hpp], V:np_u |
@@ -336,10 +336,17 @@ checked on samples). Pre-5.0 databases also used `n` and `-` keys
 
 Long names: a name over 511 bytes cannot be a key. Its `N` value on the node,
 and the key `N\0` + BE name id that maps back to the node, hold a 0 byte + the
-name id as a BE word. The text is a blob on the node `0xFF..00`, tag `S`,
+name id as a BE word. The text is a blob on the long name node, tag `S`,
 starting at index `id * 256` (V:np_u: node 0x140025470 has name value `00` + 8
 zero bytes, and its 667-byte name is at `S 0x0` of node 0xFF00000000000000; the
-second long name is at `S 0x100`). Lookup by a long name needs a scan of the
+second long name is at `S 0x100`). The long name node is the second word of
+`$ NET DESC` (0xFF..00 in every sample made by IDA 6.8 or later). Databases
+from IDA 6.7 and older have no `$ NET DESC`; IDA 9 adds one when it opens them,
+with a newly allocated node (`$ MAX NODE` + 1) as the long name node, and does
+not look for long names on 0xFF..00 there (I:kernel32-v6.5: a long name blob
+written on 0xFF..00 showed as an empty name; IDA's own set_name on a copy put
+it on 0xFF..5267 with `$ NET DESC` = root 0xFF..01, 0xFF..5267; V:
+kernel32-v6.6-migr-v9.1 has 0xFF..52D1). Lookup by a long name needs a scan of the
 `N\0` keys. The blob has no trailing NUL; ids need not be contiguous (V:ComRAT
 uses 0, 3, 4). Short node names (`N` tag) have no NUL either, and the `N` + name
 value is always one word (V:all samples).

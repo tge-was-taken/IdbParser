@@ -94,6 +94,40 @@ public class EditTests
     }
 
     [Test]
+    [Arguments("kernel32-v6.5.i64", false)]
+    [Arguments("np_u.exe.i64", true)]
+    public async Task LongNamesUseTheNetDescNode(string sample, bool hadNetDesc)
+    {
+        // IDA 9 adds `$ NET DESC` with a new long name node to a database that lacks it.
+        using var idb = IdbFile.Open(Samples.Get(sample));
+        var store = idb.Netnodes;
+        await Assert.That(store.Tree.ContainsKey("$ NET DESC"u8)).IsEqualTo(hadNetDesc);
+        ulong ea = 0;
+        foreach (ulong listed in idb.Names.EnumerateAddresses())
+        {
+            ea = listed;
+            break;
+        }
+        string longName = LongPrefix + new string('y', 600);
+        idb.Names.SetName(ea, longName);
+        await Assert.That(idb.Names.GetName(ea)).IsEqualTo(longName);
+        await Assert.That(idb.Names.TryGetAddress(longName, out ulong found) && found == ea).IsTrue();
+
+        var desc = ReadNetDesc(store);
+        await Assert.That(desc.MaxNodeMatches).IsTrue();
+        await Assert.That(desc.LongNameNode).IsEqualTo(hadNetDesc ? 0xFF00_0000_0000_0000 : desc.MaxNode);
+        store.CreateNode();
+        await Assert.That(ReadNetDesc(store).MaxNodeMatches).IsTrue();
+    }
+
+    private static (ulong LongNameNode, ulong MaxNode, bool MaxNodeMatches) ReadNetDesc(Netnodes.NetnodeStore store)
+    {
+        if (!store.Tree.TryGetValue("$ NET DESC"u8, out var desc) || !store.Tree.TryGetValue("$ MAX NODE"u8, out var maxNode))
+            return (0, 0, false);
+        return (BitConverter.ToUInt64(desc[16..24]), BitConverter.ToUInt64(maxNode), desc[24..32].SequenceEqual(maxNode));
+    }
+
+    [Test]
     public async Task TablesFindNodesCreatedOrDeletedLater()
     {
         using var idb = IdbFile.Open(Samples.Get(Samples.NotepadZstd));
