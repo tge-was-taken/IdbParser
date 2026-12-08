@@ -58,6 +58,12 @@ public readonly record struct FunctionChunk(
     /// <summary>Tail chunks: the dw after the owner (referer count).</summary>
     public ushort TailReferers { get; init; }
 
+    /// <summary>Tail chunks: the record stores <see cref="TailReferers"/>.</summary>
+    public bool HasTailReferers { get; init; }
+
+    /// <summary>Entry chunks: the record stores the frame fields after the flags.</summary>
+    public bool HasFrameFields { get; init; }
+
     /// <summary>Tail chunks: the dd stored only when <see cref="TailReferers"/> is 0.</summary>
     public uint? TailZeroValue { get; init; }
 
@@ -201,7 +207,8 @@ public sealed class FunctionTable
                 ulong owner = (start - r.ReadEa(word)) & (word == 8 ? ulong.MaxValue : uint.MaxValue);
                 ushort referers = 0;
                 uint? zeroValue = null;
-                if (!r.IsAtEnd)
+                bool hasReferers = !r.IsAtEnd;
+                if (hasReferers)
                 {
                     referers = r.ReadDw();
                     if (referers == 0 && !r.IsAtEnd)
@@ -213,6 +220,7 @@ public sealed class FunctionTable
                 chunk = new FunctionChunk(start, end, (FunctionFlags)flags, owner, 0, 0, 0, 0, 0, uint.MaxValue)
                 {
                     TailReferers = referers,
+                    HasTailReferers = hasReferers,
                     TailZeroValue = zeroValue,
                     HasFullFlags = tailFullFlags,
                     DecodedLength = r.Position,
@@ -224,7 +232,8 @@ public sealed class FunctionTable
             ushort savedRegs = 0, tails = 0, points = 0, regVars = 0, labels = 0, regArgs = 0;
             uint color = uint.MaxValue;
             bool fullFlags = false;
-            if (!r.IsAtEnd)
+            bool hasFrame = !r.IsAtEnd;
+            if (hasFrame)
             {
                 frameRaw = r.ReadEa(word);
                 ulong highBit = 1UL << (word * 8 - 8);
@@ -251,6 +260,7 @@ public sealed class FunctionTable
                 LocalLabelCount = labels,
                 RegisterArgumentCount = regArgs,
                 FramePointerDelta = fpd,
+                HasFrameFields = hasFrame,
                 HasFullFlags = fullFlags,
                 DecodedLength = r.Position,
             };

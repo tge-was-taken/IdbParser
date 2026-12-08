@@ -111,6 +111,9 @@ public sealed unsafe class TilBucket
 
     public int Count { get; }
 
+    /// <summary>Entries with flags 0xFFFFFFFF store a u64 ordinal (TIL format 0x12 and later); otherwise u32.</summary>
+    public bool HasWideOrdinals => wideOrdinals;
+
     /// <summary>Uncompressed size of the entries in bytes, as stored in the bucket header.</summary>
     public int Size => length;
 
