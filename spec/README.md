@@ -511,6 +511,36 @@ each id in order `dd` length + that many bytes ([rs] `id0/segment.rs`, V:np_u:
 without `$ segstrings` (V:kernel32-v5.0) use a node `0xFF..00 | id` whose name
 is the string.
 
+### Segment edits
+
+Observed with the IDAPython calls on copies of np_u (IDA 9.3, runs
+ida-validate/t15/seg1, seg2, seg3), diffing the saved databases. The library
+writes the same records for the attribute edits.
+
+| Call | Stored changes |
+|---|---|
+| `set_segm_name` | the name string is rewritten in place at its id in `$ segstrings` S 0 (`05 "fothk"` to `06 "fothk2"`); the `$ segs` record keeps the id |
+| `set_segm_class` | a new string is appended (end id 0x0C to 0x0D), the record gets its id; an existing string's id is reused (seen for `segadd`) |
+| `update_segm` with perm, align, comb or color | only the `$ segs` record; color is stored as value + 1 |
+| `set_defsr(seg, reg, value)` | only the `$ segs` record; register values are stored as value + 1 (0x2B as 0x2C), 0 meaning none |
+
+Renaming a segment whose name string another segment also uses (np_u has two
+`.rdata` and two `.idata` segments on one id each) was not observed and is
+refused. Not implemented:
+- `set_segm_start` re-keys the `$ segs` record and the `$ srareas` tags a to f
+  (node 0xFF..12, keyed by segment start), deletes address node records at the
+  vacated addresses (np_u 0x140034000 lost its data xrefs from 0x140024DD0),
+  rewrites `$ dirtree/names` and the ID2 range lists; ID1 words stay.
+- `set_segm_end`: a grow returns false; a shrink rewrites the size and
+  `$ srareas`, and for `.pdata` deletes the data xrefs from the removed items and
+  clears the has-xref and dummy name bits on their targets (0xB00095CC to
+  0xB00005CC).
+- `add_segm` adds the record (name appended to `$ segstrings`, class id reused,
+  bitness 32, align 1, selector 0), a zero-filled ID1 range and `$ srareas` a to
+  f records. `del_segm` removes the record and makes the items unexplored
+  (0x6000F520 to 0x00009120).
+- `set_segm_addressing` (bitness).
+
 ### Names and comments
 
 | Data | Where | Src |

@@ -72,6 +72,27 @@ internal static class EditScript
                 case "opnum":
                     idb.Items.SetOperandType(ea, (int)Arg(text, 0), ParseOperandType(Word(text, 1, path, lineNumber), path, lineNumber));
                     break;
+                case "segname":
+                    idb.Segments.SetName(FindSegment(idb, ea, path, lineNumber), text);
+                    break;
+                case "segclass":
+                    idb.Segments.SetClass(FindSegment(idb, ea, path, lineNumber), text);
+                    break;
+                case "segperm":
+                    idb.Segments.SetPermissions(FindSegment(idb, ea, path, lineNumber), (uint)Arg(text, 0));
+                    break;
+                case "segalign":
+                    idb.Segments.SetAlignment(FindSegment(idb, ea, path, lineNumber), (uint)Arg(text, 0));
+                    break;
+                case "segcomb":
+                    idb.Segments.SetCombination(FindSegment(idb, ea, path, lineNumber), (uint)Arg(text, 0));
+                    break;
+                case "segcolor":
+                    idb.Segments.SetColor(FindSegment(idb, ea, path, lineNumber), (uint)Arg(text, 0));
+                    break;
+                case "segsreg":
+                    idb.Segments.SetDefaultRegister(FindSegment(idb, ea, path, lineNumber), (int)Arg(text, 0), Arg(text, 1));
+                    break;
                 case "code" or "opoff":
                     throw new NotSupportedException($"{path}:{lineNumber}: {parts[0]} needs the processor module (instruction decoding, xrefs); not supported");
                 default:
@@ -81,6 +102,9 @@ internal static class EditScript
         }
         return count;
     }
+
+    private static ulong FindSegment(IdbFile idb, ulong ea, string path, int lineNumber) =>
+        idb.Segments.TryFind(ea, out var segment) ? segment.Start : throw new InvalidDataException($"{path}:{lineNumber}: no segment at 0x{ea:X}");
 
     private static string Word(string text, int index, string path, int lineNumber)
     {

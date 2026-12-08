@@ -54,7 +54,7 @@ public struct SegmentRegisters : IEquatable<SegmentRegisters>
 }
 
 /// <summary>Segments from the '$ segs' netnode; names from '$ segstrings' or, in old databases, name nodes.</summary>
-public sealed class SegmentTable
+public sealed partial class SegmentTable
 {
     private readonly NetnodeStore store;
     private readonly NamedNode segsLookup;
