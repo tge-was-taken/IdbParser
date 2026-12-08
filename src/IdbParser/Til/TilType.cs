@@ -1,0 +1,294 @@
+namespace IdbParser.Til;
+
+public enum TypeKind : byte
+{
+    Unknown,
+    Void,
+    Integer,
+    Bool,
+    Float,
+    Pointer,
+    Array,
+    Function,
+    Struct,
+    Union,
+    Enum,
+    Reference,
+    Bitfield,
+}
+
+public enum IntegerSign : byte
+{
+    Unknown,
+    Signed,
+    Unsigned,
+}
+
+public enum ReferenceKind : byte
+{
+    Typedef,
+    Struct,
+    Union,
+    Enum,
+}
+
+public enum PointerWidth : byte
+{
+    Default,
+    Near,
+    Far,
+}
+
+public enum PointerModifier : byte
+{
+    None,
+    Ptr32,
+    Ptr64,
+    Restrict,
+}
+
+public enum CallingConvention : byte
+{
+    Invalid = 0x0,
+    Unknown = 0x1,
+    VoidArg = 0x2,
+    Cdecl = 0x3,
+    Ellipsis = 0x4,
+    Stdcall = 0x5,
+    Pascal = 0x6,
+    Fastcall = 0x7,
+    Thiscall = 0x8,
+    Swift = 0x9,
+    Golang = 0xB,
+    Reserved3 = 0xC,
+    UserVars = 0xD,
+    UserPurge = 0xE,
+    UserCall = 0xF,
+}
+
+public enum CallMethod : byte
+{
+    Default,
+    Near,
+    Far,
+    Interrupt,
+}
+
+/// <summary>Function type flags (FTI_* values in the SDK).</summary>
+[Flags]
+public enum FunctionAttributes : ushort
+{
+    None = 0,
+    Spoiled = 0x0001,
+    NoReturn = 0x0002,
+    Pure = 0x0004,
+    High = 0x0008,
+    Static = 0x0010,
+    Virtual = 0x0020,
+    Const = 0x0400,
+    Constructor = 0x0800,
+    Destructor = 0x1000,
+}
+
+public enum EnumFormat : byte
+{
+    Hex,
+    Char,
+    SignedDecimal,
+    UnsignedDecimal,
+}
+
+/// <summary>Decoded type string. Subclasses hold the data for each <see cref="TypeKind"/>.</summary>
+public abstract class TilType
+{
+    public abstract TypeKind Kind { get; }
+    public bool IsConst { get; init; }
+    public bool IsVolatile { get; init; }
+}
+
+/// <summary>Void, unknown, integer, bool and float. <see cref="Size"/> is 0 when it follows the TIL defaults.</summary>
+public sealed class BasicType(TypeKind kind, int size) : TilType
+{
+    public override TypeKind Kind { get; } = kind;
+    public int Size { get; } = size;
+    public IntegerSign Sign { get; init; }
+    public bool IsChar { get; init; }
+    public bool IsSegmentRegister { get; init; }
+
+    /// <summary>For <see cref="TypeKind.Integer"/>: the plain "int" type (size from the TIL header).</summary>
+    public bool IsInt { get; init; }
+
+    /// <summary>For <see cref="TypeKind.Float"/>: long double, or the processor float of variable size.</summary>
+    public bool IsLongDouble { get; init; }
+    public bool IsSpecialFloat { get; init; }
+}
+
+public sealed class PointerType(TilType target) : TilType
+{
+    public override TypeKind Kind => TypeKind.Pointer;
+    public TilType Target { get; } = target;
+    public PointerWidth Width { get; init; }
+    public PointerModifier Modifier { get; init; }
+
+    /// <summary>__closure: the type of the closure object (only for pointers to functions).</summary>
+    public TilType? Closure { get; init; }
+
+    /// <summary>Explicit pointer size in bytes (based pointers), or 0.</summary>
+    public int ExplicitSize { get; init; }
+
+    /// <summary>__shifted(Parent, Delta).</summary>
+    public TilType? ShiftedParent { get; init; }
+    public uint ShiftedDelta { get; init; }
+}
+
+public sealed class ArrayType(TilType element, uint count) : TilType
+{
+    public override TypeKind Kind => TypeKind.Array;
+    public TilType Element { get; } = element;
+    public uint Count { get; } = count;
+    public uint Base { get; init; }
+    public int Alignment { get; init; }
+}
+
+public readonly record struct ArgLocation(byte Kind, uint Value1, uint Value2);
+
+public sealed class FunctionArg(string? name, TilType type)
+{
+    public string? Name { get; } = name;
+    public TilType Type { get; } = type;
+    public string? Comment { get; init; }
+    public ArgLocation? Location { get; init; }
+
+    /// <summary>funcarg flags: 1 hidden, 2 return pointer, 4 struct pointer, 8 array pointer, 0x10 unused.</summary>
+    public uint Flags { get; init; }
+}
+
+public readonly record struct SpoiledRegister(ushort Register, byte Size);
+
+public sealed class FunctionType(CallingConvention callingConvention, TilType returnType, FunctionArg[] args) : TilType
+{
+    public override TypeKind Kind => TypeKind.Function;
+    public CallingConvention CallingConvention { get; } = callingConvention;
+    public TilType ReturnType { get; } = returnType;
+    public FunctionArg[] Args { get; } = args;
+    public CallMethod Method { get; init; }
+    public FunctionAttributes Attributes { get; init; }
+    public SpoiledRegister[] Spoiled { get; init; } = [];
+    public ArgLocation? ReturnLocation { get; init; }
+
+    /// <summary>Raw cm byte (pointer size, model, calling convention).</summary>
+    public byte Cm { get; init; }
+
+    public bool HasEllipsis => CallingConvention is CallingConvention.Ellipsis or CallingConvention.UserVars;
+}
+
+/// <summary>
+/// How a member value is shown (value_repr_t): Bits low 4 bits are the kind (1 bin, 2 oct, 3 hex,
+/// 4 dec, 5 float, 6 char, 7 segment, 8 enum, 9 offset, 0xA string, 0xB struct offset, 0xC custom),
+/// plus 0x100 invert sign, 0x200 invert bits, 0x400 signed, 0x800 leading zeros, 0x1000 table form.
+/// </summary>
+public readonly record struct ValueRepr(ulong Bits, uint Info, ulong Target, ulong Delta)
+{
+    public int GetKind() => (int)(Bits & 0xF);
+}
+
+public sealed class UdtMember(string? name, TilType type) : TypeMember(name)
+{
+    public TilType Type { get; } = type;
+    public ValueRepr? Repr { get; init; }
+    public int Alignment { get; init; }
+    public uint Attributes { get; init; }
+
+    /// <summary>Bit offset for fixed-layout structs, else -1 (computed by the layout).</summary>
+    public long FixedOffset { get; init; } = -1;
+
+    public bool IsBaseClass => (Attributes & UdtType.FieldBaseClass) != 0;
+    public bool IsVftable => (Attributes & UdtType.FieldVftable) != 0;
+    public bool IsGap => (Attributes & UdtType.FieldGap) != 0;
+}
+
+public sealed class UdtType(bool isUnion, UdtMember[] members) : TilType
+{
+    public const uint UdtMsStruct = 0x0020;
+    public const uint UdtUnaligned = 0x0040;
+    public const uint UdtCppObject = 0x0080;
+    public const uint UdtVftable = 0x0100;
+    public const uint UdtMemberRepr = 0x0200;
+    public const uint UdtFixed = 0x0400;
+    public const uint FieldBaseClass = 0x0020;
+    public const uint FieldUnaligned = 0x0040;
+    public const uint FieldVirtualBase = 0x0080;
+    public const uint FieldVftable = 0x0100;
+    public const uint FieldMethod = 0x0200;
+    public const uint FieldGap = 0x0400;
+
+    public override TypeKind Kind => IsUnion ? TypeKind.Union : TypeKind.Struct;
+    public bool IsUnion { get; } = isUnion;
+    public UdtMember[] Members { get; } = members;
+
+    /// <summary>Packing in bytes from the member count field (#pragma pack), or 0 for the default.</summary>
+    public int Pack { get; init; }
+
+    /// <summary>Declared alignment in bytes (__declspec(align)), or 0.</summary>
+    public int Alignment { get; init; }
+    public uint Attributes { get; init; }
+
+    /// <summary>Total size in bytes for fixed-layout structs, else -1.</summary>
+    public long FixedSize { get; init; } = -1;
+
+    public bool IsFixed => (Attributes & UdtFixed) != 0;
+}
+
+public sealed class EnumMember(string? name, ulong value) : TypeMember(name)
+{
+    public ulong Value { get; } = value;
+
+    /// <summary>For bitmask enums: the mask this member belongs to.</summary>
+    public ulong Mask { get; init; }
+    public bool IsMask { get; init; }
+}
+
+public sealed class EnumType(EnumMember[] members) : TilType
+{
+    public const uint Enum64Bit = 0x0020;
+    public const uint EnumUnsigned = 0x0040;
+    public const uint EnumSigned = 0x0080;
+    public const uint EnumOctal = 0x0100;
+    public const uint EnumBinary = 0x0200;
+    public const uint EnumNumberSign = 0x0400;
+    public const uint EnumLeadingZero = 0x0800;
+
+    public override TypeKind Kind => TypeKind.Enum;
+    public EnumMember[] Members { get; } = members;
+    public bool IsBitmask { get; init; }
+
+    /// <summary>Storage size in bytes, or 0 for the TIL default enum size.</summary>
+    public int StorageSize { get; init; }
+    public EnumFormat Format { get; init; }
+    public uint Attributes { get; init; }
+}
+
+/// <summary>Named or ordinal reference: a typedef, or a struct/union/enum declared elsewhere.</summary>
+public sealed class ReferenceType(ReferenceKind referenceKind, string? name, uint ordinal) : TilType
+{
+    public override TypeKind Kind => TypeKind.Reference;
+    public ReferenceKind ReferenceKind { get; } = referenceKind;
+
+    /// <summary>Name, or null for a reference by ordinal.</summary>
+    public string? Name { get; } = name;
+    public uint Ordinal { get; } = ordinal;
+}
+
+public sealed class BitfieldType(int width, bool isUnsigned, int storageSize) : TilType
+{
+    public override TypeKind Kind => TypeKind.Bitfield;
+    public int Width { get; } = width;
+    public bool IsUnsigned { get; } = isUnsigned;
+    public int StorageSize { get; } = storageSize;
+}
+
+public abstract class TypeMember(string? name)
+{
+    public string? Name { get; } = name;
+    public string? Comment { get; init; }
+}

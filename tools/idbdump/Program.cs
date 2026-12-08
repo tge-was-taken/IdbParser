@@ -25,15 +25,19 @@ internal enum DumpCommand : byte
     EntryPoints,
     Imports,
     Types,
+    Declarations,
+    Symbols,
+    Macros,
     Checksums,
 }
 
-internal sealed record DumpOptions(string Path, DumpCommand Command, string? Argument, long Limit, string? TempDirectory);
+internal sealed record DumpOptions(string Path, DumpCommand Command, string? Argument, long Limit, string? TempDirectory, string? TilFolder);
 
 internal static class DumpTool
 {
     private const string Usage = """
-        usage: idbdump <file> [command] [--limit N] [--temp DIR]
+        usage: idbdump <file> [command] [--limit N] [--temp DIR] [--tildir DIR]
+        <file> is a database or a .til file (only the type commands apply to .til files).
           (none)            header, sections, B-tree header and page stats
           --walk            walk every record forward: count, key order, time
           --walk-back       same, backward
@@ -49,7 +53,11 @@ internal static class DumpTool
           --flags [EA]      ID1 ranges and ID2 entries, or the flags of one address
           --entries         entry points
           --imports         imported modules and items
-          --types [NAME]    TIL section types as C, or one type by name or #ordinal
+          --types [NAME]    list TIL types, or print one type by name or #ordinal
+          --decls           print every TIL type as a C declaration
+          --symbols         print every TIL symbol as a C declaration
+          --macros          print TIL macros
+          --tildir DIR      load base TILs named in the header from DIR
           --checksums       check stored CRC32 values
         """;
 
@@ -65,6 +73,14 @@ internal static class DumpTool
         using var output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false), 1 << 16) { AutoFlush = false };
         try
         {
+            if (IsTilFile(options.Path))
+            {
+                if (options.Command is not (DumpCommand.Types or DumpCommand.Declarations or DumpCommand.Symbols or DumpCommand.Macros))
+                    options = options with { Command = DumpCommand.Types };
+                using var til = IdbParser.Til.TilFile.Open(options.Path);
+                TypeDump.Print(til, output, options);
+                return 0;
+            }
             using var idb = IdbFile.Open(options.Path, new IdbOpenOptions { TempDirectory = options.TempDirectory });
             switch (options.Command)
             {
@@ -103,6 +119,13 @@ internal static class DumpTool
         }
     }
 
+    private static bool IsTilFile(string path)
+    {
+        Span<byte> magic = stackalloc byte[6];
+        using var stream = File.OpenRead(path);
+        return stream.ReadAtLeast(magic, 6, throwOnEndOfStream: false) == 6 && magic.SequenceEqual("IDATIL"u8);
+    }
+
     private static DumpOptions? ParseArgs(string[] args)
     {
         if (args.Length == 0)
@@ -112,6 +135,7 @@ internal static class DumpTool
         string? argument = null;
         long limit = long.MaxValue;
         string? temp = null;
+        string? tilFolder = null;
         for (int i = 1; i < args.Length; i++)
         {
             switch (args[i])
@@ -168,6 +192,18 @@ internal static class DumpTool
                     if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
                         argument = args[++i];
                     break;
+                case "--decls":
+                    command = DumpCommand.Declarations;
+                    break;
+                case "--symbols":
+                    command = DumpCommand.Symbols;
+                    break;
+                case "--macros":
+                    command = DumpCommand.Macros;
+                    break;
+                case "--tildir" when i + 1 < args.Length:
+                    tilFolder = args[++i];
+                    break;
                 case "--checksums":
                     command = DumpCommand.Checksums;
                     break;
@@ -181,7 +217,7 @@ internal static class DumpTool
                     return null;
             }
         }
-        return new DumpOptions(path, command, argument, limit, temp);
+        return new DumpOptions(path, command, argument, limit, temp, tilFolder);
     }
 
     private static void PrintSummary(IdbFile idb, TextWriter output)

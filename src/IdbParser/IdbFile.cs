@@ -2,6 +2,7 @@ using System.IO.Compression;
 using IdbParser.Database;
 using IdbParser.Id0;
 using IdbParser.Netnodes;
+using IdbParser.Til;
 
 namespace IdbParser;
 
@@ -31,6 +32,7 @@ public sealed unsafe class IdbFile : IDisposable
     private FlagTable? flags;
     private EntryPointTable? entryPoints;
     private ImportTable? imports;
+    private TilFile? localTypes;
     private bool disposed;
 
     private IdbFile(string path, MappedFile file, IdbHeader header, IdbOpenOptions options)
@@ -124,6 +126,22 @@ public sealed unsafe class IdbFile : IDisposable
     public EntryPointTable EntryPoints => GetOrCreate(ref entryPoints, () => new EntryPointTable(Netnodes));
 
     public ImportTable Imports => GetOrCreate(ref imports, () => new ImportTable(Netnodes));
+
+    /// <summary>Local types from the TIL section, or null when the database has none.</summary>
+    public TilFile? LocalTypes
+    {
+        get
+        {
+            if (localTypes is null && GetSection(SectionKind.Til) is { Length: > 0 } section)
+            {
+                var til = TilFile.Read(section);
+                if (Info.AppBitness is 16 or 32 or 64)
+                    til.PointerSize = Info.AppBitness / 8;
+                Interlocked.CompareExchange(ref localTypes, til, null);
+            }
+            return localTypes;
+        }
+    }
 
     private static T GetOrCreate<T>(ref T? field, Func<T> create)
         where T : class

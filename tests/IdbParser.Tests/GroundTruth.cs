@@ -65,5 +65,7 @@ internal sealed class Diff
             items.Add($"{what}: expected {expected}, got {actual}");
     }
 
-    public override string ToString() => $"{items.Count} differences:\n" + string.Join("\n", items.Take(20));
+    public override string ToString() => ToString(20);
+
+    public string ToString(int limit) => $"{items.Count} differences:\n" + string.Join("\n", items.Take(limit));
 }

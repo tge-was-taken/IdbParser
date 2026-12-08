@@ -1,0 +1,19 @@
+#!/bin/sh
+# Usage: run_til.sh <file.til> <name>. Runs export_til.py in idat 9.3 on a copy of a small host
+# database, loading a copy of the .til, and writes JSON to $IDBPARSER_WORK/groundtruth/til-<name>.
+set -eu
+til=$1
+name=$2
+work=${IDBPARSER_WORK:-$HOME/.local/state/idbparser-work}
+idat="/mnt/c/Program Files/IDA Professional 9.3/idat.exe"
+tmp=${IDBPARSER_WINTEMP:-/path/to/windows-temp}/idbgt-til-$name
+out=$work/groundtruth/til-$name
+mkdir -p "$tmp" "$out"
+cp -f "$work/samples/ctdata.o.i64" "$tmp/host.i64"
+cp -f "$til" "$tmp/$(basename "$til")"
+script=$(wslpath -w "$(dirname "$(readlink -f "$0")")/export_til.py")
+"$idat" -A -a -L"$(wslpath -w "$tmp")\\ida.log" \
+    -S"\"$script\" \"$(wslpath -w "$out")\" \"$(wslpath -w "$tmp/$(basename "$til")")\"" \
+    "$(wslpath -w "$tmp/host.i64")" || true
+cp "$tmp/ida.log" "$out/ida.log" 2>/dev/null || true
+echo "copy left in $tmp"

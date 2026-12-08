@@ -34,7 +34,7 @@ internal static class ApiDump
             case DumpCommand.Imports:
                 PrintImports(idb, output, options.Limit);
                 break;
-            case DumpCommand.Types:
+            case DumpCommand.Types or DumpCommand.Declarations or DumpCommand.Symbols or DumpCommand.Macros:
                 TypeDump.Print(idb, output, options);
                 break;
             case DumpCommand.Checksums:
