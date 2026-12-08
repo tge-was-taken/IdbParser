@@ -112,11 +112,11 @@ public sealed unsafe class IdbFile : IDisposable
 
     public SegmentTable Segments => GetOrCreate(ref segments, () => new SegmentTable(Netnodes));
 
-    public FunctionTable Functions => GetOrCreate(ref functions, () => new FunctionTable(Netnodes));
+    public FunctionTable Functions => GetOrCreate(ref functions, () => new FunctionTable(Netnodes, Info.TextEncoding, Info.NetDelta));
 
     public NameTable Names => GetOrCreate(ref names, () => new NameTable(Netnodes, GetSection(SectionKind.Nam), Info.NetDelta));
 
-    public CommentTable Comments => GetOrCreate(ref comments, () => new CommentTable(Netnodes, Info.NetDelta));
+    public CommentTable Comments => GetOrCreate(ref comments, () => new CommentTable(Netnodes, Info.NetDelta, Info.TextEncoding));
 
     /// <summary>Flags per address from ID1 and ID2.</summary>
     public FlagTable Flags => GetOrCreate(ref flags, () => new FlagTable(GetSection(SectionKind.Id1), GetSection(SectionKind.Id2), Header.WordSize));

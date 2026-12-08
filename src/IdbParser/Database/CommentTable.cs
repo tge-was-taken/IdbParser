@@ -23,11 +23,13 @@ public sealed class CommentTable
 
     private readonly NetnodeStore store;
     private readonly ulong netDelta;
+    private readonly Encoding encoding;
 
-    internal CommentTable(NetnodeStore store, ulong netDelta)
+    internal CommentTable(NetnodeStore store, ulong netDelta, Encoding encoding)
     {
         this.store = store;
         this.netDelta = netDelta;
+        this.encoding = encoding;
     }
 
     public bool TryGetComment(ulong ea, bool repeatable, out ReadOnlySpan<byte> text)
@@ -38,7 +40,7 @@ public sealed class CommentTable
     }
 
     public string? GetComment(ulong ea, bool repeatable) =>
-        TryGetComment(ea, repeatable, out var text) ? Encoding.UTF8.GetString(text) : null;
+        TryGetComment(ea, repeatable, out var text) ? encoding.GetString(text) : null;
 
     /// <summary>Anterior (before) or posterior (after) extra lines, in order, up to the first gap.</summary>
     public string[] GetExtraLines(ulong ea, bool posterior)
@@ -50,13 +52,13 @@ public sealed class CommentTable
         {
             if (!node.TryGetSupval(first + i, out var line))
                 break;
-            lines.Add(Encoding.UTF8.GetString(TrimText(line)));
+            lines.Add(encoding.GetString(TrimText(line)));
         }
         return [.. lines];
     }
 
     /// <summary>Every comment and extra line on address nodes, in address order. One pass over the tree.</summary>
-    public CommentEnumerator GetEnumerator() => new(store, netDelta);
+    public CommentEnumerator GetEnumerator() => new(store, netDelta, encoding);
 
     internal static ReadOnlySpan<byte> TrimText(ReadOnlySpan<byte> bytes)
     {
@@ -65,7 +67,7 @@ public sealed class CommentTable
     }
 }
 
-public readonly ref struct CommentRecord(ulong address, CommentKind kind, int line, ReadOnlySpan<byte> text)
+public readonly ref struct CommentRecord(ulong address, CommentKind kind, int line, ReadOnlySpan<byte> text, Encoding encoding)
 {
     public ulong Address { get; } = address;
     public CommentKind Kind { get; } = kind;
@@ -75,7 +77,7 @@ public readonly ref struct CommentRecord(ulong address, CommentKind kind, int li
 
     public ReadOnlySpan<byte> Text { get; } = text;
 
-    public string GetText() => Encoding.UTF8.GetString(Text);
+    public string GetText() => encoding.GetString(Text);
 }
 
 /// <summary>Walks the address node range once and yields S 0, S 1 and extra line records.</summary>
@@ -83,21 +85,23 @@ public ref struct CommentEnumerator
 {
     private readonly NetnodeStore? store;
     private readonly ulong netDelta;
+    private readonly Encoding? encoding;
     private BTreeCursor? cursor;
     private bool started;
     private ulong address;
     private CommentKind kind;
     private int line;
 
-    internal CommentEnumerator(NetnodeStore store, ulong netDelta)
+    internal CommentEnumerator(NetnodeStore store, ulong netDelta, Encoding encoding)
     {
         this.store = store;
         this.netDelta = netDelta;
+        this.encoding = encoding;
     }
 
     public readonly CommentEnumerator GetEnumerator() => this;
 
-    public readonly CommentRecord Current => new(address, kind, line, CommentTable.TrimText(cursor!.Value));
+    public readonly CommentRecord Current => new(address, kind, line, CommentTable.TrimText(cursor!.Value), encoding!);
 
     public bool MoveNext()
     {

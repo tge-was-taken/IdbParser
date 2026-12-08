@@ -53,6 +53,14 @@ public sealed class DatabaseInfo
     /// <summary>Version field of the idainfo record.</summary>
     public ushort InfoVersion { get; private init; }
 
+    /// <summary>
+    /// Encoding of comment text (spec: Names and comments, text encoding): UTF-8 from idainfo version 700, the OEM
+    /// code page before that (CP437 assumed).
+    /// </summary>
+    public Encoding TextEncoding => InfoVersion >= 700 ? Encoding.UTF8 : LegacyEncoding;
+
+    private static Encoding LegacyEncoding => field ??= CodePagesEncodingProvider.Instance.GetEncoding(437)!;
+
     /// <summary>Processor module name, e.g. "metapc".</summary>
     public string Processor { get; private init; } = "";
 

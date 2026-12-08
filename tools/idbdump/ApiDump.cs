@@ -89,9 +89,12 @@ internal static class ApiDump
         {
             if (!chunk.IsTail)
                 continue;
-            if (!tails.TryGetValue(chunk.Owner, out var list))
-                tails[chunk.Owner] = list = [];
-            list.Add(chunk);
+            foreach (ulong owner in functions.GetReferers(chunk))
+            {
+                if (!tails.TryGetValue(owner, out var list))
+                    tails[owner] = list = [];
+                list.Add(chunk);
+            }
         }
         long n = 0;
         foreach (var f in functions)

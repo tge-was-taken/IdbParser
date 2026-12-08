@@ -50,16 +50,21 @@ public sealed class FunctionTable
 {
     private const NetnodeTag CommentTag = (NetnodeTag)'C';
     private const NetnodeTag RepeatableCommentTag = (NetnodeTag)'R';
+    private const ulong ReferersIndex = 0x7000;
 
     // A function comment whose value starts with this word continues in the node that follows it.
     private const uint ChainedCommentMarker = 0x01020304;
 
     private readonly NetnodeStore store;
     private readonly Netnode funcs;
+    private readonly Encoding encoding;
+    private readonly ulong netDelta;
 
-    internal FunctionTable(NetnodeStore store)
+    internal FunctionTable(NetnodeStore store, Encoding encoding, ulong netDelta)
     {
         this.store = store;
+        this.encoding = encoding;
+        this.netDelta = netDelta;
         store.TryGetNode("$ funcs", out funcs);
     }
 
@@ -67,15 +72,41 @@ public sealed class FunctionTable
 
     /// <summary>Every chunk, entries and tails, in address order.</summary>
     public FunctionChunkEnumerator EnumerateChunks() =>
-        funcs.IsDefault ? default : new FunctionChunkEnumerator(funcs.EnumerateTag(NetnodeTag.Sup), store.WordSize, tailsOnly: false, entriesOnly: false, owner: 0);
+        funcs.IsDefault ? default : new FunctionChunkEnumerator(funcs.EnumerateTag(NetnodeTag.Sup), store.WordSize, entriesOnly: false);
 
     /// <summary>Function entry chunks only, in address order.</summary>
     public FunctionChunkEnumerator GetEnumerator() =>
-        funcs.IsDefault ? default : new FunctionChunkEnumerator(funcs.EnumerateTag(NetnodeTag.Sup), store.WordSize, tailsOnly: false, entriesOnly: true, owner: 0);
+        funcs.IsDefault ? default : new FunctionChunkEnumerator(funcs.EnumerateTag(NetnodeTag.Sup), store.WordSize, entriesOnly: true);
 
-    /// <summary>Tail chunks owned by the function at <paramref name="owner"/>. Scans all chunks.</summary>
-    public FunctionChunkEnumerator EnumerateTails(ulong owner) =>
-        funcs.IsDefault ? default : new FunctionChunkEnumerator(funcs.EnumerateTag(NetnodeTag.Sup), store.WordSize, tailsOnly: true, entriesOnly: false, owner: owner);
+    /// <summary>
+    /// Tail chunks of the function at <paramref name="start"/>, including tails it shares with
+    /// other functions. Scans all chunks.
+    /// </summary>
+    public List<FunctionChunk> GetTails(ulong start)
+    {
+        var tails = new List<FunctionChunk>();
+        foreach (var chunk in EnumerateChunks())
+        {
+            if (chunk.IsTail && (chunk.Owner == start || GetReferers(chunk).Contains(start)))
+                tails.Add(chunk);
+        }
+        return tails;
+    }
+
+    /// <summary>
+    /// Functions that use a tail chunk: S 0x7000 on the tail's address node, one word per
+    /// function, or the owner alone when that record is missing.
+    /// </summary>
+    public ulong[] GetReferers(in FunctionChunk tail)
+    {
+        int word = store.WordSize;
+        if (!store.GetNode(tail.Start + netDelta).TryGetSupval(ReferersIndex, out var value) || value.Length < word)
+            return [tail.Owner];
+        var referers = new ulong[value.Length / word];
+        for (int i = 0; i < referers.Length; i++)
+            referers[i] = NetnodeKey.ReadLittleEndian(value.Slice(i * word, word));
+        return referers;
+    }
 
     /// <summary>Chunk that contains <paramref name="ea"/>.</summary>
     public bool TryFindChunk(ulong ea, out FunctionChunk chunk)
@@ -119,10 +150,10 @@ public sealed class FunctionTable
             ulong node = NetnodeKey.ReadLittleEndian(value.Slice(word, word));
             var text = new StringBuilder();
             foreach (var record in store.GetNode(node).EnumerateTag(NetnodeTag.Sup))
-                text.Append(Encoding.UTF8.GetString(Netnode.TrimNul(record.Value))).Append('\n');
+                text.Append(encoding.GetString(Netnode.TrimNul(record.Value))).Append('\n');
             return text.ToString();
         }
-        return Encoding.UTF8.GetString(CommentTable.TrimText(value));
+        return encoding.GetString(CommentTable.TrimText(value));
     }
 
     internal static bool TryParse(ReadOnlySpan<byte> value, int word, out FunctionChunk chunk)
@@ -136,7 +167,8 @@ public sealed class FunctionTable
             ulong flags = r.ReadDw();
             if ((flags & (ulong)FunctionFlags.Tail) != 0)
             {
-                ulong owner = start - r.ReadEa(word);
+                // The owner delta wraps when the tail lies below its owner.
+                ulong owner = (start - r.ReadEa(word)) & (word == 8 ? ulong.MaxValue : uint.MaxValue);
                 if (!r.IsAtEnd && r.ReadDw() == 0 && !r.IsAtEnd)
                     r.ReadDd();
                 if (!r.IsAtEnd)
@@ -181,18 +213,14 @@ public ref struct FunctionChunkEnumerator
 {
     private NetnodeEnumerator inner;
     private readonly int wordSize;
-    private readonly bool tailsOnly;
     private readonly bool entriesOnly;
-    private readonly ulong owner;
     private readonly bool active;
 
-    internal FunctionChunkEnumerator(NetnodeEnumerator inner, int wordSize, bool tailsOnly, bool entriesOnly, ulong owner)
+    internal FunctionChunkEnumerator(NetnodeEnumerator inner, int wordSize, bool entriesOnly)
     {
         this.inner = inner;
         this.wordSize = wordSize;
-        this.tailsOnly = tailsOnly;
         this.entriesOnly = entriesOnly;
-        this.owner = owner;
         active = true;
     }
 
@@ -210,8 +238,6 @@ public ref struct FunctionChunkEnumerator
             if (!record.HasIndex || !FunctionTable.TryParse(record.Value, wordSize, out var chunk))
                 continue;
             if (entriesOnly && chunk.IsTail)
-                continue;
-            if (tailsOnly && (!chunk.IsTail || chunk.Owner != owner))
                 continue;
             Current = chunk;
             return true;

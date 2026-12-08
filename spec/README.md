@@ -293,7 +293,7 @@ Supval per function, index = start address, value = packed record ([rs]
 | size (end - start) | ea |
 | flags (low 16 bits) | dw |
 | non-tail: frame node, frame size, saved regs size (dw), args size, then dw counts (points, regvars, labels, regargs), color + 1 (dd), tail count (dw), fpd (ea) | [rs] |
-| tail chunk: owner as `start - value` (ea), dw, then dd if that dw is 0 | [rs] |
+| tail chunk: owner as `start - value` (ea), dw, then dd if that dw is 0; the subtraction wraps at the word size for tails below their owner | [rs], V:kernel32-v5.0 to v7.5 (tail 0x6890159F of 0x689021A1) |
 | optional full flags (dq) | [rs] |
 
 Per-function data lives on the start address netnode: S 0x3000 function type
@@ -328,6 +328,11 @@ V:np_u contains ".text", "CODE").
 | Anterior / posterior lines | S 1000+n / S 2000+n | same |
 | Additional flags (aflags) | A 8 | [sdk nalt.hpp], V:np_u |
 | Type of an address | S 0x3000 type string, S 0x3001 field names | [sdk nalt.hpp], V:np_u |
+
+Text encoding: comment strings are UTF-8 in databases with idainfo version 700
+and later. Older databases store them in the OEM code page of the machine that
+wrote them; IDA 9.3 shows byte 0xCD of kernel32-v5.0 (idainfo 480) comment
+0x68941790 as U+2550, the CP437 mapping (V:kernel32-v5.0).
 
 Other netnodes seen in [rs]: `$ fileregions`, `$ entry points`, `$ segregs`,
 `$ patches`, `$ dirtree/*` (9.x folder trees).
@@ -421,6 +426,12 @@ Holds flags for addresses outside the ID1 ranges ([rs] `id2.rs`).
 | magic `IDAS\x1D\xA5\x55\x55\x00` (9 bytes) | [rs], V:all |
 | range list 1, range list 2: `dd count`, then count x (ea start delta, ea length); start = running address + delta, end = start + length | [rs], V:np_u, Devil4 |
 | entries until the address is all ones: ea delta (running address += delta), then `dd flags` (ID1 flag word) and ea length | [rs], V:np_u, Devil4, default.exe |
+
+An entry of length n > 0 is an item head covering n addresses. Addresses inside
+it have their own entries (tail flags, length 0) only where a byte value exists;
+IDA reports the others as tail without a value, flag word 0x200 (V:np_u
+0x140034DC0 len 0x4D0, entries stop at 0x140035000; IDA 9.3 `get_full_flags`
+0x200 at 0x140035034. Same on m507dll, gta3).
 
 Every sample section parses to exactly its stored size (V:np_u, Devil4,
 default.exe, gta3, m507dll, ctdata). Purpose of the two range lists is unknown.
