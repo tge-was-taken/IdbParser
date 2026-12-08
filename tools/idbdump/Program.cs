@@ -5,7 +5,7 @@ using IdbParser;
 using IdbParser.Id0;
 using IdbParser.Netnodes;
 
-return DumpTool.Run(args);
+return await DumpTool.RunAsync(args).ConfigureAwait(false);
 
 internal enum DumpCommand : byte
 {
@@ -35,6 +35,29 @@ internal enum DumpCommand : byte
 internal sealed record DumpOptions(string Path, DumpCommand Command, string? Argument, long Limit, string? TempDirectory, string? TilFolder)
 {
     public IdbWriteOptions Write { get; init; } = new();
+
+    public bool ShowProgress { get; init; }
+
+    public CancellationToken Cancel { get; init; }
+}
+
+/// <summary>Prints progress to stderr on one line, at most once per percent.</summary>
+internal sealed class ConsoleProgress : IProgress<IdbProgress>
+{
+    private IdbStage stage;
+    private long percent = -1;
+
+    public void Report(IdbProgress value)
+    {
+        long p = value.Total > 0 ? value.Completed * 100 / value.Total : -1;
+        if (value.Stage == stage && p == percent)
+            return;
+        stage = value.Stage;
+        percent = p;
+        Console.Error.Write(p >= 0 ? $"\r{value.Stage} {p}%   " : $"\r{value.Stage} {value.Completed} bytes   ");
+        if (value.Total > 0 && value.Completed == value.Total)
+            Console.Error.WriteLine();
+    }
 }
 
 internal static class DumpTool
@@ -67,9 +90,13 @@ internal static class DumpTool
           --reencode        with --write: encode every section from the decoded tables
           --rebuild-id0     with --write: write ID0 as a new packed B-tree
           --compress KIND   with --write: none, zlib (v6) or zstd (v910); default keeps the input's
+          --progress        print progress of decompression, writes, checksums and page walks to stderr
+        Ctrl+C cancels; a cancelled --write leaves no output file.
         """;
 
-    public static int Run(string[] args)
+    private const int CancelledExitCode = 130;
+
+    public static async Task<int> RunAsync(string[] args)
     {
         var options = ParseArgs(args);
         if (options is null)
@@ -77,6 +104,15 @@ internal static class DumpTool
             Console.Error.WriteLine(Usage);
             return 2;
         }
+
+        using var cancel = new CancellationTokenSource();
+        Console.CancelKeyPress += (_, e) =>
+        {
+            e.Cancel = true;
+            cancel.Cancel();
+        };
+        options = options with { Cancel = cancel.Token };
+        var progress = options.ShowProgress ? new ConsoleProgress() : null;
 
         using var output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false), 1 << 16) { AutoFlush = false };
         try
@@ -89,17 +125,17 @@ internal static class DumpTool
                 TypeDump.Print(til, output, options);
                 return 0;
             }
-            using var idb = IdbFile.Open(options.Path, new IdbOpenOptions { TempDirectory = options.TempDirectory });
+            using var idb = await IdbFile.OpenAsync(options.Path, new IdbOpenOptions { TempDirectory = options.TempDirectory }, progress, options.Cancel).ConfigureAwait(false);
             switch (options.Command)
             {
                 case DumpCommand.Summary:
-                    PrintSummary(idb, output);
+                    PrintSummary(idb, output, progress, options.Cancel);
                     break;
                 case DumpCommand.Walk:
-                    Walk(idb, output, backward: false);
+                    Walk(idb, output, backward: false, options.Cancel);
                     break;
                 case DumpCommand.WalkBack:
-                    Walk(idb, output, backward: true);
+                    Walk(idb, output, backward: true, options.Cancel);
                     break;
                 case DumpCommand.Records:
                     PrintRecords(idb, output, options);
@@ -108,20 +144,32 @@ internal static class DumpTool
                     PrintNode(idb, output, options);
                     break;
                 case DumpCommand.Names:
-                    PrintNames(idb, output, options.Limit);
+                    PrintNames(idb, output, options.Limit, options.Cancel);
                     break;
                 case DumpCommand.Nodes:
-                    CountNodes(idb, output);
+                    CountNodes(idb, output, options.Cancel);
                     break;
                 case DumpCommand.Write:
-                    IdbWriter.Write(idb, options.Argument!, options.Write);
+                    await IdbWriter.WriteAsync(idb, options.Argument!, options.Write, progress, options.Cancel).ConfigureAwait(false);
                     output.WriteLine($"wrote {options.Argument} ({new FileInfo(options.Argument!).Length} bytes)");
+                    break;
+                case DumpCommand.Checksums:
+                    foreach (var r in await idb.VerifyChecksumsAsync(progress, options.Cancel).ConfigureAwait(false))
+                        output.WriteLine($"{(r.Kind?.ToString() ?? "stream"),-8} {r.Status,-11} stored 0x{r.Stored:X8} computed 0x{r.Computed:X8}");
                     break;
                 default:
                     ApiDump.Run(idb, output, options);
                     break;
             }
             return 0;
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+        {
+            output.Flush();
+            if (options.ShowProgress)
+                Console.Error.WriteLine();
+            Console.Error.WriteLine($"{options.Path}: cancelled");
+            return CancelledExitCode;
         }
         catch (Exception e) when (e is InvalidDataException or NotSupportedException or IOException)
         {
@@ -149,6 +197,7 @@ internal static class DumpTool
         string? temp = null;
         string? tilFolder = null;
         var write = new IdbWriteOptions();
+        bool showProgress = false;
         for (int i = 1; i < args.Length; i++)
         {
             switch (args[i])
@@ -248,14 +297,17 @@ internal static class DumpTool
                 case "--temp" when i + 1 < args.Length:
                     temp = args[++i];
                     break;
+                case "--progress":
+                    showProgress = true;
+                    break;
                 default:
                     return null;
             }
         }
-        return new DumpOptions(path, command, argument, limit, temp, tilFolder) { Write = write };
+        return new DumpOptions(path, command, argument, limit, temp, tilFolder) { Write = write, ShowProgress = showProgress };
     }
 
-    private static void PrintSummary(IdbFile idb, TextWriter output)
+    private static void PrintSummary(IdbFile idb, TextWriter output, IProgress<IdbProgress>? progress, CancellationToken cancel)
     {
         var h = idb.Header;
         output.WriteLine($"file        {idb.Path}");
@@ -287,7 +339,7 @@ internal static class DumpTool
         if (loadMs > 0)
             output.WriteLine($"id0 load    {loadMs} ms");
         sw.Restart();
-        var stats = tree.ComputeStats();
+        var stats = tree.ComputeStats(progress, cancel);
         output.WriteLine($"page walk   depth {stats.Depth}, {stats.IndexPages} index pages, {stats.LeafPages} leaf pages, {stats.IndexRecords} index records, {stats.LeafRecords} leaf records, {stats.Records} total ({sw.ElapsedMilliseconds} ms)");
         if (stats.Records != tree.RecordCount)
             output.WriteLine($"WARNING     page walk count {stats.Records} != header count {tree.RecordCount}");
@@ -307,7 +359,7 @@ internal static class DumpTool
         }
     }
 
-    private static void Walk(IdbFile idb, TextWriter output, bool backward)
+    private static void Walk(IdbFile idb, TextWriter output, bool backward, CancellationToken cancel)
     {
         var sw = Stopwatch.StartNew();
         var tree = idb.Id0;
@@ -329,7 +381,8 @@ internal static class DumpTool
             previousLength = key.Length;
             keyBytes += key.Length;
             valueBytes += cursor.Value.Length;
-            count++;
+            if (++count % 4096 == 0)
+                cancel.ThrowIfCancellationRequested();
             valid = backward ? cursor.MovePrev() : cursor.MoveNext();
         }
         output.WriteLine($"{(backward ? "backward" : "forward")} walk: {count} records (header {tree.RecordCount}), {disorder} out of order, key bytes {keyBytes}, value bytes {valueBytes}, {sw.ElapsedMilliseconds} ms");
@@ -344,6 +397,7 @@ internal static class DumpTool
         {
             if (n++ >= options.Limit)
                 break;
+            options.Cancel.ThrowIfCancellationRequested();
             WriteKey(output, record.Key, word);
             output.Write(" = ");
             WriteValue(output, record.Value);
@@ -370,6 +424,7 @@ internal static class DumpTool
         {
             if (n++ >= options.Limit)
                 break;
+            options.Cancel.ThrowIfCancellationRequested();
             output.Write("  ");
             output.Write(FormatTag(record.Tag));
             output.Write(' ');
@@ -383,26 +438,28 @@ internal static class DumpTool
         }
     }
 
-    private static void PrintNames(IdbFile idb, TextWriter output, long limit)
+    private static void PrintNames(IdbFile idb, TextWriter output, long limit, CancellationToken cancel)
     {
         long n = 0;
         foreach (var name in idb.Netnodes.EnumerateNames())
         {
             if (n++ >= limit)
                 break;
+            cancel.ThrowIfCancellationRequested();
             WriteText(output, name.Name);
             output.WriteLine($" -> 0x{name.Id:X}");
         }
     }
 
-    private static void CountNodes(IdbFile idb, TextWriter output)
+    private static void CountNodes(IdbFile idb, TextWriter output, CancellationToken cancel)
     {
         var sw = Stopwatch.StartNew();
         long count = 0, internalCount = 0;
         var nodes = idb.Netnodes;
         foreach (ulong id in nodes.EnumerateNodeIds())
         {
-            count++;
+            if (++count % 4096 == 0)
+                cancel.ThrowIfCancellationRequested();
             if ((id & nodes.InternalNodeBase) == nodes.InternalNodeBase)
                 internalCount++;
         }

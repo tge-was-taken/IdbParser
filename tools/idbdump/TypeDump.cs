@@ -27,16 +27,16 @@ internal static class TypeDump
         switch (options.Command)
         {
             case DumpCommand.Types when options.Argument is null:
-                PrintList(til, output, options.Limit);
+                PrintList(til, output, options.Limit, options.Cancel);
                 break;
             case DumpCommand.Types:
                 PrintOne(til, output, options.Argument);
                 break;
             case DumpCommand.Declarations:
-                PrintAll(til, til.Types, output, options.Limit, expandReference: false);
+                PrintAll(til, til.Types, output, options.Limit, expandReference: false, options.Cancel);
                 break;
             case DumpCommand.Symbols:
-                PrintAll(til, til.Symbols, output, options.Limit, expandReference: true);
+                PrintAll(til, til.Symbols, output, options.Limit, expandReference: true, options.Cancel);
                 break;
             case DumpCommand.Macros:
                 PrintMacros(til, output, options.Limit);
@@ -54,13 +54,14 @@ internal static class TypeDump
         output.WriteLine($"// {til.Symbols.Count} symbols, {til.Types.Count} types, {til.Macros.Count} macros, next ordinal {til.NextOrdinal}");
     }
 
-    private static void PrintList(TilFile til, TextWriter output, long limit)
+    private static void PrintList(TilFile til, TextWriter output, long limit, CancellationToken cancel)
     {
         PrintHeader(til, output);
         output.WriteLine("ordinal  size      name");
         long n = 0;
         for (int i = 0; i < til.Types.Count && n < limit; i++, n++)
         {
+            cancel.ThrowIfCancellationRequested();
             var entry = til.Types[i];
             string size = TryGetSize(til, i);
             output.WriteLine($"{entry.Ordinal,7}  {size,-8}  {entry.GetName()}");
@@ -94,11 +95,12 @@ internal static class TypeDump
         output.WriteLine(new TypePrinter(owner).PrintDeclaration(typeEntry.GetName(), owner.GetType(index)));
     }
 
-    private static void PrintAll(TilFile til, TilBucket bucket, TextWriter output, long limit, bool expandReference)
+    private static void PrintAll(TilFile til, TilBucket bucket, TextWriter output, long limit, bool expandReference, CancellationToken cancel)
     {
         var printer = new TypePrinter(til);
         for (int i = 0; i < bucket.Count && i < limit; i++)
         {
+            cancel.ThrowIfCancellationRequested();
             var entry = bucket[i];
             string name = entry.GetName();
             string text;

@@ -17,28 +17,25 @@ internal static class ApiDump
                 PrintSegments(idb, output);
                 break;
             case DumpCommand.Functions:
-                PrintFunctions(idb, output, options.Limit);
+                PrintFunctions(idb, output, options.Limit, options.Cancel);
                 break;
             case DumpCommand.AddressNames:
-                PrintNames(idb, output, options.Limit);
+                PrintNames(idb, output, options.Limit, options.Cancel);
                 break;
             case DumpCommand.Comments:
-                PrintComments(idb, output, options.Limit);
+                PrintComments(idb, output, options.Limit, options.Cancel);
                 break;
             case DumpCommand.Flags:
                 PrintFlags(idb, output, options);
                 break;
             case DumpCommand.EntryPoints:
-                PrintEntryPoints(idb, output, options.Limit);
+                PrintEntryPoints(idb, output, options.Limit, options.Cancel);
                 break;
             case DumpCommand.Imports:
-                PrintImports(idb, output, options.Limit);
+                PrintImports(idb, output, options.Limit, options.Cancel);
                 break;
             case DumpCommand.Types or DumpCommand.Declarations or DumpCommand.Symbols or DumpCommand.Macros:
                 TypeDump.Print(idb, output, options);
-                break;
-            case DumpCommand.Checksums:
-                PrintChecksums(idb, output);
                 break;
         }
     }
@@ -82,13 +79,14 @@ internal static class ApiDump
         }
     }
 
-    private static void PrintFunctions(IdbFile idb, TextWriter output, long limit)
+    private static void PrintFunctions(IdbFile idb, TextWriter output, long limit, CancellationToken cancel)
     {
         var functions = idb.Functions;
         var names = idb.Names;
         var tails = new Dictionary<ulong, List<FunctionChunk>>();
         foreach (var chunk in functions.EnumerateChunks())
         {
+            cancel.ThrowIfCancellationRequested();
             if (!chunk.IsTail)
                 continue;
             foreach (ulong owner in functions.GetReferers(chunk))
@@ -103,6 +101,7 @@ internal static class ApiDump
         {
             if (n++ >= limit)
                 break;
+            cancel.ThrowIfCancellationRequested();
             output.Write(string.Create(CultureInfo.InvariantCulture, $"{f.Start:X}-{f.End:X} flags 0x{(ulong)f.Flags:X} frame {f.FrameSize} regs {f.SavedRegsSize} args {f.ArgsSize}"));
             string? name = names.GetName(f.Start);
             if (name is not null)
@@ -118,25 +117,27 @@ internal static class ApiDump
         }
     }
 
-    private static void PrintNames(IdbFile idb, TextWriter output, long limit)
+    private static void PrintNames(IdbFile idb, TextWriter output, long limit, CancellationToken cancel)
     {
         long n = 0;
         foreach (var entry in idb.Names)
         {
             if (n++ >= limit)
                 break;
+            cancel.ThrowIfCancellationRequested();
             output.WriteLine($"{entry.Address:X} {entry.GetName()}");
         }
         output.WriteLine($"{idb.Names.Count} names");
     }
 
-    private static void PrintComments(IdbFile idb, TextWriter output, long limit)
+    private static void PrintComments(IdbFile idb, TextWriter output, long limit, CancellationToken cancel)
     {
         long n = 0;
         foreach (var c in idb.Comments)
         {
             if (n++ >= limit)
                 break;
+            cancel.ThrowIfCancellationRequested();
             string kind = c.Kind switch
             {
                 CommentKind.Regular => "cmt",
@@ -159,6 +160,7 @@ internal static class ApiDump
         }
         foreach (var r in flags.Ranges)
         {
+            options.Cancel.ThrowIfCancellationRequested();
             var words = flags.GetFlags(r);
             long code = 0, data = 0;
             foreach (uint f in words)
@@ -175,17 +177,19 @@ internal static class ApiDump
         {
             if (n++ >= options.Limit)
                 break;
+            options.Cancel.ThrowIfCancellationRequested();
             output.WriteLine($"id2 {e.Start:X} len 0x{e.Length:X} 0x{e.Flags:X8} {Describe(e.Flags)}");
         }
     }
 
-    private static void PrintEntryPoints(IdbFile idb, TextWriter output, long limit)
+    private static void PrintEntryPoints(IdbFile idb, TextWriter output, long limit, CancellationToken cancel)
     {
         long n = 0;
         foreach (var e in idb.EntryPoints)
         {
             if (n++ >= limit)
                 break;
+            cancel.ThrowIfCancellationRequested();
             output.Write($"{e.Address:X} ordinal 0x{e.Ordinal:X} {e.GetName()}");
             if (e.GetForwarder() is { } forwarder)
                 output.Write($" -> {forwarder}");
@@ -193,7 +197,7 @@ internal static class ApiDump
         }
     }
 
-    private static void PrintImports(IdbFile idb, TextWriter output, long limit)
+    private static void PrintImports(IdbFile idb, TextWriter output, long limit, CancellationToken cancel)
     {
         var imports = idb.Imports;
         foreach (var module in imports)
@@ -204,15 +208,10 @@ internal static class ApiDump
             {
                 if (n++ >= limit)
                     break;
+                cancel.ThrowIfCancellationRequested();
                 output.WriteLine(item.Ordinal != 0 ? $"  {item.Address:X} ordinal {item.Ordinal}" : $"  {item.Address:X} {item.GetName()}");
             }
         }
-    }
-
-    private static void PrintChecksums(IdbFile idb, TextWriter output)
-    {
-        foreach (var r in idb.VerifyChecksums())
-            output.WriteLine($"{(r.Kind?.ToString() ?? "stream"),-8} {r.Status,-11} stored 0x{r.Stored:X8} computed 0x{r.Computed:X8}");
     }
 
     private static string Describe(uint f)
