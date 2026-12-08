@@ -6,57 +6,63 @@ public static class TypeLayout
     private const int MaxDepth = 64;
 
     /// <summary>Size in bytes, or -1 for functions, void and unresolved references.</summary>
-    public static long GetSize(TilFile til, TilType type) => GetSize(til, type, 0);
+    public static long GetSize(TilFile til, TilType type) => GetLayout(til, type, 0).Size;
 
     /// <summary>Alignment in bytes (at least 1).</summary>
-    public static int GetAlignment(TilFile til, TilType type) => GetAlignment(til, type, 0);
+    public static int GetAlignment(TilFile til, TilType type) => GetLayout(til, type, 0).Alignment;
 
-    private static long GetSize(TilFile til, TilType type, int depth)
+    internal struct CachedLayout
+    {
+        public bool IsSet;
+        public Layout Value;
+    }
+
+    internal readonly record struct Layout(long Size, int Alignment)
+    {
+        public static readonly Layout Unknown = new(-1, 1);
+
+        public static Layout FromSize(long size) => new(size, size <= 0 ? 1 : (int)Math.Min(size, 16));
+    }
+
+    private static Layout GetLayout(TilFile til, TilType type, int depth)
     {
         if (depth > MaxDepth)
-            return -1;
+            return Layout.Unknown;
         switch (type)
         {
             case BasicType basic:
-                return GetBasicSize(til.Header, basic);
+                return Layout.FromSize(GetBasicSize(til.Header, basic));
             case PointerType pointer:
-                return GetPointerSize(til, pointer);
+                return Layout.FromSize(GetPointerSize(til, pointer));
             case ArrayType array:
-                long element = GetSize(til, array.Element, depth + 1);
-                return element < 0 ? -1 : element * array.Count;
+                var element = GetLayout(til, array.Element, depth + 1);
+                return new Layout(element.Size < 0 ? -1 : element.Size * array.Count, Math.Max(array.Alignment, element.Alignment));
             case FunctionType:
-                return -1;
+                return Layout.Unknown;
             case EnumType e:
-                return e.StorageSize != 0 ? e.StorageSize : GetDefaultEnumSize(til.Header);
+                return Layout.FromSize(e.StorageSize != 0 ? e.StorageSize : GetDefaultEnumSize(til.Header));
             case BitfieldType bitfield:
-                return bitfield.StorageSize;
+                return Layout.FromSize(bitfield.StorageSize);
             case ReferenceType reference:
-                return til.TryResolve(reference, out var owner, out int index) ? GetSize(owner, owner.GetType(index), depth + 1) : -1;
+                return til.TryResolve(reference, out var owner, out int index) ? GetReferencedLayout(owner, index, depth) : Layout.Unknown;
             case UdtType udt:
-                return GetUdtLayout(til, udt, depth).Size;
+                var layout = GetUdtLayout(til, udt, depth);
+                return new Layout(layout.Size, layout.Alignment);
             default:
-                return -1;
+                return Layout.Unknown;
         }
     }
 
-    private static int GetAlignment(TilFile til, TilType type, int depth)
+    // Named types are laid out once per TIL. Concurrent readers may both compute it; the results are equal.
+    private static Layout GetReferencedLayout(TilFile owner, int index, int depth)
     {
-        if (depth > MaxDepth)
-            return 1;
-        switch (type)
-        {
-            case ArrayType array:
-                return Math.Max(array.Alignment, GetAlignment(til, array.Element, depth + 1));
-            case ReferenceType reference:
-                return til.TryResolve(reference, out var owner, out int index) ? GetAlignment(owner, owner.GetType(index), depth + 1) : 1;
-            case UdtType udt:
-                return GetUdtLayout(til, udt, depth).Alignment;
-            case FunctionType:
-                return 1;
-            default:
-                long size = GetSize(til, type, depth + 1);
-                return size <= 0 ? 1 : (int)Math.Min(size, 16);
-        }
+        ref var slot = ref owner.GetLayoutSlot(index);
+        if (Volatile.Read(ref slot.IsSet))
+            return slot.Value;
+        var layout = GetLayout(owner, owner.GetType(index), depth + 1);
+        slot.Value = layout;
+        Volatile.Write(ref slot.IsSet, true);
+        return layout;
     }
 
     internal static int GetDefaultEnumSize(TilHeader header) => header.SizeEnum != 0 ? header.SizeEnum : 4;
@@ -115,18 +121,20 @@ public static class TypeLayout
             if (member.FixedOffset >= 0)
             {
                 offsets[i] = member.FixedOffset;
-                long memberSize = member.Type is BitfieldType fixedBits ? fixedBits.Width : Math.Max(GetSize(til, member.Type, depth + 1), 0) * 8;
+                var fixedLayout = GetLayout(til, member.Type, depth + 1);
+                long memberSize = member.Type is BitfieldType fixedBits ? fixedBits.Width : Math.Max(fixedLayout.Size, 0) * 8;
                 end = Math.Max(end, member.FixedOffset + memberSize);
-                maxAlign = Math.Max(maxAlign, LimitAlign(GetAlignment(til, member.Type, depth + 1), member.Alignment, pack));
+                maxAlign = Math.Max(maxAlign, LimitAlign(fixedLayout.Alignment, member.Alignment, pack));
                 continue;
             }
 
             if (udt.IsUnion)
             {
                 offsets[i] = 0;
-                long size = member.Type is BitfieldType unionBits ? unionBits.StorageSize : GetSize(til, member.Type, depth + 1);
+                var unionLayout = GetLayout(til, member.Type, depth + 1);
+                long size = member.Type is BitfieldType unionBits ? unionBits.StorageSize : unionLayout.Size;
                 end = Math.Max(end, Math.Max(size, 0) * 8);
-                maxAlign = Math.Max(maxAlign, LimitAlign(GetAlignment(til, member.Type, depth + 1), member.Alignment, pack));
+                maxAlign = Math.Max(maxAlign, LimitAlign(unionLayout.Alignment, member.Alignment, pack));
                 continue;
             }
 
@@ -155,10 +163,11 @@ public static class TypeLayout
             }
 
             unitSize = 0;
-            int memberAlign = LimitAlign(GetAlignment(til, member.Type, depth + 1), member.Alignment, pack);
+            var memberLayout = GetLayout(til, member.Type, depth + 1);
+            int memberAlign = LimitAlign(memberLayout.Alignment, member.Alignment, pack);
             long start = AlignUp(Math.Max(bit, end), memberAlign * 8L);
             offsets[i] = start;
-            long bytes = Math.Max(GetSize(til, member.Type, depth + 1), 0);
+            long bytes = Math.Max(memberLayout.Size, 0);
             bit = end = start + bytes * 8;
             maxAlign = Math.Max(maxAlign, memberAlign);
         }

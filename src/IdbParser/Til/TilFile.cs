@@ -15,6 +15,7 @@ public sealed unsafe class TilFile : IDisposable
     private readonly List<TilFile> bases = [];
     private readonly (uint Source, uint Target)[] aliases;
     private TilType?[]? decoded;
+    private TypeLayout.CachedLayout[]? layouts;
     private int pointerSize;
     private CompilerId compiler;
     private Dictionary<ulong, int>? byOrdinal;
@@ -227,6 +228,13 @@ public sealed unsafe class TilFile : IDisposable
     {
         decoded ??= new TilType?[Types.Count];
         return decoded[index] ??= Decode(Types[index]);
+    }
+
+    /// <summary>Size and alignment of the type at <paramref name="index"/>, computed once.</summary>
+    internal ref TypeLayout.CachedLayout GetLayoutSlot(int index)
+    {
+        layouts ??= new TypeLayout.CachedLayout[Types.Count];
+        return ref layouts[index];
     }
 
     /// <summary>Decodes an entry of this TIL (symbol or type).</summary>
