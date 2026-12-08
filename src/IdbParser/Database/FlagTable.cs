@@ -1,0 +1,225 @@
+using System.Buffers.Binary;
+using System.Runtime.InteropServices;
+
+namespace IdbParser.Database;
+
+/// <summary>Address range of ID1 flags; <see cref="Offset"/> is the section offset of the first flag word.</summary>
+public readonly record struct FlagRange(ulong Start, ulong End, long Offset);
+
+/// <summary>One ID2 entry: flags for <see cref="Length"/> addresses from <see cref="Start"/>.</summary>
+public readonly record struct SparseFlags(ulong Start, uint Flags, ulong Length);
+
+/// <summary>
+/// Flag words per address (spec: ID1, ID2). ID1 holds dense ranges of u32 flags; ID2 holds
+/// sparse entries for addresses outside them.
+/// </summary>
+public sealed class FlagTable
+{
+    private const int PageSize = 0x2000;
+
+    private static ReadOnlySpan<byte> Id2Magic => [(byte)'I', (byte)'D', (byte)'A', (byte)'S', 0x1D, 0xA5, 0x55, 0x55, 0x00];
+
+    private readonly Section? id1;
+    private readonly Section? id2;
+    private readonly int wordSize;
+    private readonly FlagRange[] ranges;
+    private SparseFlags[]? sparse;
+
+    internal FlagTable(Section? id1, Section? id2, int wordSize)
+    {
+        this.id1 = id1;
+        this.id2 = id2;
+        this.wordSize = wordSize;
+        ranges = id1 is null ? [] : ReadRanges(id1, wordSize);
+    }
+
+    /// <summary>ID1 ranges, sorted by start address.</summary>
+    public ReadOnlySpan<FlagRange> Ranges => ranges;
+
+    /// <summary>ID2 entries, sorted by address. Parsed on first use.</summary>
+    public ReadOnlySpan<SparseFlags> SparseEntries => sparse ??= ReadSparse(id2, wordSize);
+
+    /// <summary>Flag words of one ID1 range, one per address.</summary>
+    public ReadOnlySpan<uint> GetFlags(in FlagRange range)
+    {
+        long count = (long)(range.End - range.Start);
+        if (count > int.MaxValue / 4)
+            throw new InvalidOperationException("range too large for one span");
+        var bytes = id1!.GetSpan(range.Offset, (int)count * 4);
+        return MemoryMarshal.Cast<byte, uint>(bytes);
+    }
+
+    /// <summary>Flags of one address: ID1 first, then an ID2 entry that starts at the address.</summary>
+    public bool TryGetFlags(ulong ea, out uint flags)
+    {
+        int index = FindRange(ea);
+        if (index >= 0)
+        {
+            var range = ranges[index];
+            flags = BinaryPrimitives.ReadUInt32LittleEndian(id1!.GetSpan(range.Offset + (long)(ea - range.Start) * 4, 4));
+            return true;
+        }
+        var entries = SparseEntries;
+        int lo = 0, hi = entries.Length - 1;
+        while (lo <= hi)
+        {
+            int mid = (lo + hi) >>> 1;
+            if (entries[mid].Start < ea)
+                lo = mid + 1;
+            else if (entries[mid].Start > ea)
+                hi = mid - 1;
+            else
+            {
+                flags = entries[mid].Flags;
+                return true;
+            }
+        }
+        flags = 0;
+        return false;
+    }
+
+    public uint GetFlags(ulong ea) => TryGetFlags(ea, out uint flags) ? flags : 0;
+
+    private int FindRange(ulong ea)
+    {
+        int lo = 0, hi = ranges.Length - 1;
+        while (lo <= hi)
+        {
+            int mid = (lo + hi) >>> 1;
+            var r = ranges[mid];
+            if (ea < r.Start)
+                hi = mid - 1;
+            else if (ea >= r.End)
+                lo = mid + 1;
+            else
+                return mid;
+        }
+        return -1;
+    }
+
+    // "VA*\0": u32 3, u32 range count, u32 0x800, u32 page count, then (word start, word end)
+    // pairs; flags start at 0x2000, range after range. "Va0".."Va4": u16 range count, u16 page
+    // count, then (word start, word end, word offset of the flags).
+    private static FlagRange[] ReadRanges(Section section, int word)
+    {
+        if (section.Length < 16)
+            return [];
+        var head = section.GetSpan(0, (int)Math.Min(section.Length, PageSize));
+        FlagRange[] result;
+        if (head[..4].SequenceEqual("VA*\0"u8))
+        {
+            int count = (int)BinaryPrimitives.ReadUInt32LittleEndian(head[8..]);
+            CheckCount(count, 0x14, 2 * word, head.Length);
+            result = new FlagRange[count];
+            long offset = PageSize;
+            for (int i = 0; i < count; i++)
+            {
+                int at = 0x14 + i * 2 * word;
+                ulong start = ReadWord(head[at..], word);
+                ulong end = ReadWord(head[(at + word)..], word);
+                result[i] = new FlagRange(start, end, offset);
+                offset += (long)(end - start) * 4;
+            }
+        }
+        else if (head[0] == (byte)'V' && head[1] == (byte)'a' && head[3] == 0)
+        {
+            int count = BinaryPrimitives.ReadUInt16LittleEndian(head[4..]);
+            CheckCount(count, 8, 3 * word, head.Length);
+            result = new FlagRange[count];
+            for (int i = 0; i < count; i++)
+            {
+                int at = 8 + i * 3 * word;
+                result[i] = new FlagRange(ReadWord(head[at..], word), ReadWord(head[(at + word)..], word), (long)ReadWord(head[(at + 2 * word)..], word));
+            }
+        }
+        else
+        {
+            throw new InvalidDataException("unknown ID1 magic");
+        }
+        foreach (var r in result)
+        {
+            if (r.End < r.Start || r.Offset + (long)(r.End - r.Start) * 4 > section.Length)
+                throw new InvalidDataException($"ID1 range 0x{r.Start:X}-0x{r.End:X} outside the section");
+        }
+        Array.Sort(result, static (a, b) => a.Start.CompareTo(b.Start));
+        return result;
+    }
+
+    private static void CheckCount(int count, int first, int size, int available)
+    {
+        if (count < 0 || first + (long)count * size > available)
+            throw new InvalidDataException("ID1 range count exceeds the header page");
+    }
+
+    private static ulong ReadWord(ReadOnlySpan<byte> b, int word) =>
+        word == 8 ? BinaryPrimitives.ReadUInt64LittleEndian(b) : BinaryPrimitives.ReadUInt32LittleEndian(b);
+
+    // Magic, two range lists (dd count, then ea delta and ea length each), then entries of
+    // ea delta, dd flags, ea length until the running address is all ones.
+    private static SparseFlags[] ReadSparse(Section? section, int word)
+    {
+        if (section is null || section.Length < 9 || section.Length > int.MaxValue)
+            return [];
+        var data = section.AsSpan();
+        if (!data[..9].SequenceEqual(Id2Magic))
+            throw new InvalidDataException("bad ID2 magic");
+        var r = new PackedReader(data[9..]);
+        for (int list = 0; list < 2; list++)
+        {
+            uint n = r.ReadDd();
+            for (uint i = 0; i < n; i++)
+            {
+                r.ReadEa(word);
+                r.ReadEa(word);
+            }
+        }
+        ulong mask = word == 8 ? ulong.MaxValue : uint.MaxValue;
+        var entries = new List<SparseFlags>();
+        ulong address = 0;
+        while (!r.IsAtEnd)
+        {
+            address = (address + r.ReadEa(word)) & mask;
+            if (address == mask)
+                break;
+            uint flags = r.ReadDd();
+            ulong length = r.ReadEa(word);
+            entries.Add(new SparseFlags(address, flags, length));
+        }
+        return [.. entries];
+    }
+}
+
+/// <summary>Bits of an ID1 flag word (spec: Flag word).</summary>
+public static class ByteFlags
+{
+    public const uint ValueMask = 0x000000FF;
+    public const uint HasValue = 0x00000100;
+    public const uint ClassMask = 0x00000600;
+    public const uint ClassUnknown = 0x00000000;
+    public const uint ClassTail = 0x00000200;
+    public const uint ClassData = 0x00000400;
+    public const uint ClassCode = 0x00000600;
+    public const uint HasComment = 0x00000800;
+    public const uint HasXrefs = 0x00001000;
+    public const uint HasExtraLines = 0x00002000;
+    public const uint HasName = 0x00004000;
+    public const uint HasDummyName = 0x00008000;
+    public const uint FlowFromPrevious = 0x00010000;
+    public const uint FunctionStart = 0x10000000;
+    public const uint DataTypeMask = 0xF0000000;
+
+    public static bool IsCode(uint flags) => (flags & ClassMask) == ClassCode;
+    public static bool IsData(uint flags) => (flags & ClassMask) == ClassData;
+    public static bool IsTail(uint flags) => (flags & ClassMask) == ClassTail;
+    public static bool IsHead(uint flags) => (flags & ClassMask) is ClassCode or ClassData;
+
+    /// <summary>Byte value, when <see cref="HasValue"/> is set.</summary>
+    public static bool TryGetByte(uint flags, out byte value)
+    {
+        value = (byte)flags;
+        return (flags & HasValue) != 0;
+    }
+
+    /// <summary>Operand type nibble (0 void, 1 hex, 2 decimal, ... 0xD custom) of operand 0 or 1.</summary>
+    public static int GetOperandType(uint flags, int operand) => (int)(flags >> (20 + 4 * operand)) & 0xF;
+}

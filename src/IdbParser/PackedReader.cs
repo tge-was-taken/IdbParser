@@ -46,6 +46,11 @@ public ref struct PackedReader(ReadOnlySpan<byte> data)
     /// <summary>Address: dq in IDA2 databases (word size 8), dd in IDA1.</summary>
     public ulong ReadEa(int wordSize) => wordSize == 8 ? ReadDq() : ReadDd();
 
+    public void Skip(int count) => Take(count);
+
+    /// <summary>The next <paramref name="count"/> raw bytes.</summary>
+    public ReadOnlySpan<byte> ReadBytes(int count) => Take(count);
+
     public byte ReadByte()
     {
         if (Position >= data.Length)
