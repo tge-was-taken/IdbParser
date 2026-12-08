@@ -793,9 +793,9 @@ end of the section: an item of length n ends at start + n, and so does an entry
 whose length reaches past the next address (V:np_u, the last entry, a 4-byte head
 at 0x1400366E0, ends at 0x140037000, the address of the entry after it). IDA
 built np_u with the same rule: the IDA 9.3 run that created a 16-byte item at
-0x1400390F8 (ida-validate/t15/flags1) ends it at 0x140039108 and ends the next
-item at that address; the item left after the run before it, 0x140034DC0 len
-0x920, ends at 0x1400366E0.
+0x1400390F8 (ida-validate/t15/flags1) ends it at 0x140039108, so it reports the
+next item there; the 0x920-byte head at 0x1400366E0 ends at 0x140037000, the
+address of the entry after it.
 
 Every sample section parses to exactly its stored size, terminator included
 (V:all 54, SectionLayoutTests). Purpose of the two range lists is unknown.
