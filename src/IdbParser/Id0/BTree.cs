@@ -28,15 +28,16 @@ public sealed unsafe class BTree
 
     internal const int MaxDepth = 32;
 
-    // Linux maps up to 64 KiB of cached file pages around each page fault, so a page read from a
-    // scattered position can add that much to the resident set.
-    private const int FaultAroundBytes = 64 << 10;
+    // Linux maps up to 64 KiB of cached file pages around each page fault, so the resident set grows
+    // by 64 KiB blocks. Counting the distinct blocks entered estimates it.
+    private const int FaultAroundShift = 16;
 
     private readonly Section section;
     private readonly PageFormat format;
     private readonly long sectionPages;
-    private readonly long pageReleaseLimit;
-    private long pagesSinceRelease;
+    private readonly long blockReleaseLimit;
+    private ulong[]? touchedBlocks;
+    private long touchedBlockCount;
     private BTreeCursor? cachedCursor;
     private Id0Overlay? overlay;
 
@@ -75,7 +76,7 @@ public sealed unsafe class BTree
             throw new InvalidDataException($"ID0 page size {PageSize} is too small");
         format = PageFormat.Get(Version);
         sectionPages = section.Length / PageSize;
-        pageReleaseLimit = pageReleaseInterval > 0 ? Math.Max(pageReleaseInterval / Math.Max(PageSize, FaultAroundBytes), 1) : long.MaxValue;
+        blockReleaseLimit = pageReleaseInterval > 0 ? Math.Max(pageReleaseInterval >> FaultAroundShift, 1) : 0;
         if (RootPage != 0 && RootPage >= sectionPages)
             throw new InvalidDataException("ID0 root page outside the section");
     }
@@ -112,13 +113,25 @@ public sealed unsafe class BTree
     /// <summary><see cref="GetPage"/> for a page the caller moves to; counts it toward the next release of mapped pages.</summary>
     internal Page EnterPage(uint number)
     {
-        // Racy increments under concurrent readers only shift when the release happens.
-        if (++pagesSinceRelease >= pageReleaseLimit)
-        {
-            pagesSinceRelease = 0;
-            section.ReleaseMappedPages();
-        }
+        if (blockReleaseLimit > 0)
+            CountBlock(((long)section.Pointer + (long)number * PageSize >> FaultAroundShift) - ((long)section.Pointer >> FaultAroundShift));
         return GetPage(number);
+    }
+
+    // Concurrent readers may lose a bit or a count; that only shifts when the release happens.
+    private void CountBlock(long block)
+    {
+        var blocks = touchedBlocks ??= new ulong[(int)((section.Length >> FaultAroundShift) / 64 + 2)];
+        ref ulong word = ref blocks[(int)(block >> 6)];
+        ulong bit = 1UL << (int)(block & 63);
+        if ((word & bit) != 0)
+            return;
+        word |= bit;
+        if (++touchedBlockCount < blockReleaseLimit)
+            return;
+        Array.Clear(blocks);
+        touchedBlockCount = 0;
+        section.ReleaseMappedPages();
     }
 
     internal byte* GetPagePointer(uint number) => section.Pointer + (long)number * PageSize;
