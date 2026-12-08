@@ -101,7 +101,7 @@ public static class TypeLayout
     internal static UdtLayout GetUdtLayout(TilFile til, UdtType udt, int depth = 0)
     {
         var header = til.Header;
-        int pack = udt.Pack != 0 ? udt.Pack : header.DefaultAlign;
+        int pack = (udt.Attributes & UdtType.UdtUnaligned) != 0 ? 1 : udt.Pack != 0 ? udt.Pack : header.DefaultAlign;
         bool gnu = til.Compiler == CompilerId.Gnu;
         var offsets = new long[udt.Members.Length];
         long bit = 0;

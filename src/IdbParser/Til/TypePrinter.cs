@@ -180,17 +180,21 @@ public sealed class TypePrinter(TilFile til)
         AppendType(sb, function.ReturnType, inner + args, definition);
     }
 
+    private string GetAlignAttribute(int alignment) =>
+        til.Compiler == CompilerId.Gnu
+            ? "__attribute__((aligned(" + alignment.ToString(CultureInfo.InvariantCulture) + ")))"
+            : "__declspec(align(" + alignment.ToString(CultureInfo.InvariantCulture) + "))";
+
     private void AppendUdt(StringBuilder sb, UdtType udt)
     {
         sb.Append(udt.IsUnion ? "union" : "struct");
-        if ((udt.Attributes & UdtType.UdtCppObject) != 0)
+        // IDA also prints __cppobj for a struct with a base class.
+        if ((udt.Attributes & UdtType.UdtCppObject) != 0 || udt.Members is [{ IsBaseClass: true }, ..])
             sb.Append(" __cppobj");
+        if ((udt.Attributes & UdtType.UdtUnaligned) != 0)
+            sb.Append(" __attribute__((packed))");
         if (udt.Alignment > 0)
-        {
-            sb.Append(til.Compiler == CompilerId.Gnu ? " __attribute__((aligned(" : " __declspec(align(")
-                .Append(udt.Alignment.ToString(CultureInfo.InvariantCulture))
-                .Append(til.Compiler == CompilerId.Gnu ? ")))" : "))");
-        }
+            sb.Append(' ').Append(GetAlignAttribute(udt.Alignment));
         int first = 0;
         while (first < udt.Members.Length && udt.Members[first].IsBaseClass)
         {
@@ -202,6 +206,8 @@ public sealed class TypePrinter(TilFile til)
         for (int i = first; i < udt.Members.Length; i++)
         {
             var member = udt.Members[i];
+            if (member.Alignment > 0)
+                sb.Append(GetAlignAttribute(member.Alignment)).Append(' ');
             // An unnamed member of an anonymous struct or union type is written out in place.
             if (member.Name is null && member.Type is ReferenceType reference && til.TryResolve(reference, out var owner, out int index)
                 && owner.GetType(index) is UdtType inner)

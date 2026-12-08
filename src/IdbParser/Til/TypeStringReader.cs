@@ -22,7 +22,7 @@ public readonly record struct TypeAttributes(uint Bits, TypeAttribute[]? Extras 
     public const uint HasExtra = 0x0010;
 
     /// <summary>Declared alignment in bytes, or 0 when none.</summary>
-    public int GetAlignment() => (Bits & 7) == 0 ? 0 : 1 << (int)((Bits & 7) - 1);
+    public int GetAlignment() => (Bits & AlignMask) == 0 ? 0 : 1 << (int)((Bits & AlignMask) - 1);
 }
 
 /// <summary>Reads the encodings used inside type strings and TIL entries (see spec TIL "Type string").</summary>
@@ -148,6 +148,8 @@ public ref struct TypeStringReader(ReadOnlySpan<byte> data)
             bits = (uint)((b0 & 1) | (b0 >> 3 & 6)) + 1;
         if (b0 == TahByte || bits == 8)
         {
+            // Long form: the attribute bits follow in full.
+            bits = 0;
             for (int shift = 0; shift < 32; shift += 7)
             {
                 byte b = ReadByte();
