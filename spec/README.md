@@ -278,7 +278,7 @@ netnode.hpp] [idbutil]).
 
 | Key | Value | Src |
 |---|---|---|
-| `$ MAX LINK`, `$ MAX NODE`, `$ NET DESC` | bookkeeping; `$ MAX NODE` = next free internal node id (word) | [idbutil], V:np_u |
+| `$ MAX LINK`, `$ MAX NODE`, `$ NET DESC` | bookkeeping; `$ MAX NODE` = last internal node id handed out (LE word; the node exists, no internal node id is higher; ids above it are address nodes like 0xFFFF8000) | [idbutil], V:np_u (0xFF..0F7F is `$ idaclang`), all 54 samples |
 | `N` + name | node id for that name (LE word). Internal nodes (`NRoot Node`, `N$ funcs`) and address labels (`NwWinMain` -> 0x1400101D8) | [idbutil], V:np_u |
 | `.` + node id (BE word) + tag (u8) | netnode value or name | [sdk netnode.hpp], V:np_u |
 | `.` + node id + tag + index (BE word) | altval, supval, other array tags | [sdk netnode.hpp], V:np_u |
@@ -313,7 +313,9 @@ name id as a BE word. The text is a blob on the node `0xFF..00`, tag `S`,
 starting at index `id * 256` (V:np_u: node 0x140025470 has name value `00` + 8
 zero bytes, and its 667-byte name is at `S 0x0` of node 0xFF00000000000000; the
 second long name is at `S 0x100`). Lookup by a long name needs a scan of the
-`N\0` keys.
+`N\0` keys. The blob has no trailing NUL; ids need not be contiguous (V:ComRAT
+uses 0, 3, 4). Short node names (`N` tag) have no NUL either, and the `N` + name
+value is always one word (V:all samples).
 
 ### Packed integers
 

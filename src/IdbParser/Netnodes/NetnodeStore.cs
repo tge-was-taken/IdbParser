@@ -9,7 +9,9 @@ public sealed class NetnodeStore
     /// <summary>Longest name lookup key; names over 511 bytes are stored as blobs.</summary>
     private const int MaxNameKeyLength = 512;
 
-    private const ulong LongNameIndexStride = 256;
+    internal const ulong LongNameIndexStride = 256;
+
+    private static ReadOnlySpan<byte> MaxNodeKey => "$ MAX NODE"u8;
 
     public NetnodeStore(BTree tree, int wordSize)
     {
@@ -104,6 +106,62 @@ public sealed class NetnodeStore
         }
         id = 0;
         return false;
+    }
+
+    /// <summary>
+    /// Allocates an internal node: `$ MAX NODE` holds the last id handed out, so the new id is the
+    /// next one without records; `$ MAX NODE` is updated in the overlay.
+    /// </summary>
+    public Netnode CreateNode()
+    {
+        if (!Tree.TryGetValue(MaxNodeKey, out var stored))
+            throw new InvalidDataException("ID0 has no $ MAX NODE record");
+        ulong id = NetnodeKey.ReadLittleEndian(stored);
+        Netnode node;
+        do
+        {
+            id = (id + 1) & WordMask;
+            if (id < InternalNodeBase)
+                throw new InvalidOperationException("internal node ids are exhausted");
+            node = GetNode(id);
+        }
+        while (node.HasAnyRecord());
+        Span<byte> value = stackalloc byte[8];
+        int length = Database.RecordWriter.WriteAltval(id, WordSize, value);
+        Tree.GetOrCreateOverlay().Set(MaxNodeKey, value[..length]);
+        return node;
+    }
+
+    public Netnode CreateNode(string name)
+    {
+        var node = CreateNode();
+        node.SetName(name);
+        return node;
+    }
+
+    /// <summary>One more than the highest long name id in use, 0 when there is none.</summary>
+    internal ulong GetNextLongNameId()
+    {
+        Span<byte> key = stackalloc byte[2 + 8];
+        key[0] = NetnodeKey.NamePrefix;
+        key[1] = 0;
+        NetnodeKey.WriteWord(key[2..], WordMask, WordSize);
+        var cursor = Tree.RentCursor();
+        try
+        {
+            bool valid = cursor.Seek(key[..(2 + WordSize)], SeekMode.LessOrEqual);
+            while (valid && cursor.Key.StartsWith(key[..2]))
+            {
+                if (cursor.Key.Length == 2 + WordSize)
+                    return NetnodeKey.ReadWord(cursor.Key[2..], WordSize) + 1;
+                valid = cursor.MovePrev();
+            }
+            return 0;
+        }
+        finally
+        {
+            Tree.ReturnCursor(cursor);
+        }
     }
 
     /// <summary>Ids of all nodes that have at least one record, ascending.</summary>

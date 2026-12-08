@@ -25,16 +25,22 @@ public sealed unsafe class BTreeCursor
     private int valueStart;
     private int valueLength;
 
+    // Merged reads keep their state in a separate object so a cursor without edits stays the same size.
+    private bool onOverlay;
+    private MergeState? merge;
+
     internal BTreeCursor(BTree tree) => this.tree = tree;
 
-    public bool IsValid => depth >= 0;
+    public bool IsValid => depth >= 0 || onOverlay;
 
     public ReadOnlySpan<byte> Key
     {
         get
         {
+            if (onOverlay)
+                return merge!.Key;
             ThrowIfInvalid();
-            return atLeaf ? keyBuffer.AsSpan(0, keyLength) : new ReadOnlySpan<byte>(currentPage + indexKeyStart, indexKeyLength);
+            return StoredKey;
         }
     }
 
@@ -42,30 +48,233 @@ public sealed unsafe class BTreeCursor
     {
         get
         {
+            if (onOverlay)
+                return merge!.Value;
             ThrowIfInvalid();
             return new ReadOnlySpan<byte>(currentPage + valueStart, valueLength);
         }
     }
 
+    private ReadOnlySpan<byte> StoredKey =>
+        atLeaf ? keyBuffer.AsSpan(0, keyLength) : new ReadOnlySpan<byte>(currentPage + indexKeyStart, indexKeyLength);
+
     public void Reset()
+    {
+        ResetStored();
+        onOverlay = false;
+        merge?.Clear();
+    }
+
+    public bool MoveFirst()
+    {
+        if (tree.Overlay is { } overlay)
+        {
+            StartMerge(overlay, forwardScan: true);
+            StoredMoveFirst();
+            merge.Position = overlay.GetFirst();
+            return SettleForward(overlay);
+        }
+        Reset();
+        return StoredMoveFirst();
+    }
+
+    public bool MoveLast()
+    {
+        if (tree.Overlay is { } overlay)
+        {
+            StartMerge(overlay, forwardScan: false);
+            StoredMoveLast();
+            merge.Position = overlay.GetLast();
+            return SettleBackward(overlay);
+        }
+        Reset();
+        return StoredMoveLast();
+    }
+
+    public bool Seek(ReadOnlySpan<byte> key, SeekMode mode = SeekMode.GreaterOrEqual)
+    {
+        if (tree.Overlay is { } overlay)
+            return MergedSeek(overlay, key, mode);
+        Reset();
+        return StoredSeek(key, mode);
+    }
+
+    public bool MoveNext()
+    {
+        if (tree.Overlay is { } overlay)
+            return MergedMoveNext(overlay);
+        return StoredMoveNext();
+    }
+
+    public bool MovePrev()
+    {
+        if (tree.Overlay is { } overlay)
+            return MergedMovePrev(overlay);
+        return StoredMovePrev();
+    }
+
+    [System.Diagnostics.CodeAnalysis.MemberNotNull(nameof(merge))]
+    private void StartMerge(Id0Overlay overlay, bool forwardScan)
+    {
+        Reset();
+        merge ??= new MergeState();
+        merge.Active = true;
+        merge.Forward = forwardScan;
+        merge.Version = overlay.Version;
+    }
+
+    private bool MergedSeek(Id0Overlay overlay, ReadOnlySpan<byte> key, SeekMode mode)
+    {
+        bool forwardScan = mode is SeekMode.Equal or SeekMode.GreaterOrEqual or SeekMode.Greater;
+        StartMerge(overlay, forwardScan);
+        switch (mode)
+        {
+            case SeekMode.Equal:
+            case SeekMode.GreaterOrEqual:
+                StoredSeek(key, SeekMode.GreaterOrEqual);
+                merge.Position = overlay.FindLowerBound(key);
+                break;
+            case SeekMode.Greater:
+                StoredSeek(key, SeekMode.Greater);
+                merge.Position = overlay.FindUpperBound(key);
+                break;
+            case SeekMode.LessOrEqual:
+                StoredSeek(key, SeekMode.LessOrEqual);
+                merge.Position = overlay.FindLessOrEqual(key);
+                break;
+            case SeekMode.Less:
+                StoredSeek(key, SeekMode.Less);
+                merge.Position = overlay.FindLess(key);
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(mode));
+        }
+        bool found = forwardScan ? SettleForward(overlay) : SettleBackward(overlay);
+        if (mode == SeekMode.Equal && found && !Key.SequenceEqual(key))
+        {
+            Reset();
+            return false;
+        }
+        return found;
+    }
+
+    private bool MergedMoveNext(Id0Overlay overlay)
+    {
+        if (!IsValid)
+            return false;
+        if (merge is not { Active: true, Forward: true } || merge.Version != overlay.Version)
+            return Reposition(overlay, SeekMode.Greater);
+        if (onOverlay)
+        {
+            if (depth >= 0 && StoredKey.SequenceEqual(merge.Key))
+                StoredMoveNext();
+            merge.Position = overlay.GetNext(merge.Position);
+        }
+        else
+        {
+            StoredMoveNext();
+        }
+        return SettleForward(overlay);
+    }
+
+    private bool MergedMovePrev(Id0Overlay overlay)
+    {
+        if (!IsValid)
+            return false;
+        if (merge is not { Active: true, Forward: false } || merge.Version != overlay.Version)
+            return Reposition(overlay, SeekMode.Less);
+        if (onOverlay)
+        {
+            if (depth >= 0 && StoredKey.SequenceEqual(merge.Key))
+                StoredMovePrev();
+            merge.Position = overlay.GetPrevious(merge.Position);
+        }
+        else
+        {
+            StoredMovePrev();
+        }
+        return SettleBackward(overlay);
+    }
+
+    // Seeks again from the current key after a change of direction or an overlay change.
+    private bool Reposition(Id0Overlay overlay, SeekMode mode)
+    {
+        Span<byte> key = stackalloc byte[BTree.MaxKeyLength];
+        var current = Key;
+        current.CopyTo(key);
+        return MergedSeek(overlay, key[..current.Length], mode);
+    }
+
+    // Picks the smaller of the stored and overlay candidates, skipping deleted keys.
+    private bool SettleForward(Id0Overlay overlay)
+    {
+        while (merge!.Position.IsValid)
+        {
+            var entry = overlay.GetEntry(merge.Position);
+            int cmp = depth >= 0 ? StoredKey.SequenceCompareTo(entry.Key) : 1;
+            if (cmp < 0)
+                break;
+            if (entry.Value is not null)
+                return SetOverlayEntry(entry);
+            if (cmp == 0)
+                StoredMoveNext();
+            merge.Position = overlay.GetNext(merge.Position);
+        }
+        return SetStoredEntry();
+    }
+
+    private bool SettleBackward(Id0Overlay overlay)
+    {
+        while (merge!.Position.IsValid)
+        {
+            var entry = overlay.GetEntry(merge.Position);
+            int cmp = depth >= 0 ? StoredKey.SequenceCompareTo(entry.Key) : -1;
+            if (cmp > 0)
+                break;
+            if (entry.Value is not null)
+                return SetOverlayEntry(entry);
+            if (cmp == 0)
+                StoredMovePrev();
+            merge.Position = overlay.GetPrevious(merge.Position);
+        }
+        return SetStoredEntry();
+    }
+
+    private bool SetOverlayEntry(Id0Overlay.Entry entry)
+    {
+        onOverlay = true;
+        merge!.Key = entry.Key;
+        merge.Value = entry.Value;
+        return true;
+    }
+
+    private bool SetStoredEntry()
+    {
+        onOverlay = false;
+        merge!.Key = null;
+        merge.Value = null;
+        return depth >= 0;
+    }
+
+    private void ResetStored()
     {
         depth = -1;
         atLeaf = false;
     }
 
-    public bool MoveFirst()
+    private bool StoredMoveFirst()
     {
-        Reset();
+        ResetStored();
         return tree.RootPage != 0 && DescendLeftmost(tree.RootPage, 0);
     }
 
-    public bool MoveLast()
+    private bool StoredMoveLast()
     {
-        Reset();
+        ResetStored();
         return tree.RootPage != 0 && DescendRightmost(tree.RootPage, 0);
     }
 
-    public bool Seek(ReadOnlySpan<byte> key, SeekMode mode = SeekMode.GreaterOrEqual)
+    private bool StoredSeek(ReadOnlySpan<byte> key, SeekMode mode)
     {
         bool found = SeekLowerBound(key, out bool exact);
         switch (mode)
@@ -73,22 +282,22 @@ public sealed unsafe class BTreeCursor
             case SeekMode.Equal:
                 if (found && exact)
                     return true;
-                Reset();
+                ResetStored();
                 return false;
             case SeekMode.GreaterOrEqual:
                 return found;
             case SeekMode.Greater:
-                return found && (!exact || MoveNext());
+                return found && (!exact || StoredMoveNext());
             case SeekMode.LessOrEqual:
-                return found ? exact || MovePrev() : MoveLast();
+                return found ? exact || StoredMovePrev() : StoredMoveLast();
             case SeekMode.Less:
-                return found ? MovePrev() : MoveLast();
+                return found ? StoredMovePrev() : StoredMoveLast();
             default:
                 throw new ArgumentOutOfRangeException(nameof(mode));
         }
     }
 
-    public bool MoveNext()
+    private bool StoredMoveNext()
     {
         if (depth < 0)
             return false;
@@ -108,7 +317,7 @@ public sealed unsafe class BTreeCursor
         return AscendForward();
     }
 
-    public bool MovePrev()
+    private bool StoredMovePrev()
     {
         if (depth < 0)
             return false;
@@ -128,7 +337,7 @@ public sealed unsafe class BTreeCursor
     /// <summary>Positions on the first key &gt;= <paramref name="key"/>; false when there is none.</summary>
     private bool SeekLowerBound(ReadOnlySpan<byte> key, out bool exact)
     {
-        Reset();
+        ResetStored();
         exact = false;
         uint pageNumber = tree.RootPage;
         if (pageNumber == 0)
@@ -243,7 +452,7 @@ public sealed unsafe class BTreeCursor
                 return true;
             }
         }
-        Reset();
+        ResetStored();
         return false;
     }
 
@@ -260,7 +469,7 @@ public sealed unsafe class BTreeCursor
                 return true;
             }
         }
-        Reset();
+        ResetStored();
         return false;
     }
 
@@ -268,7 +477,7 @@ public sealed unsafe class BTreeCursor
     {
         if (depth != 0)
             Page.ThrowCorrupt(page.Number, "empty leaf below the root");
-        Reset();
+        ResetStored();
         return false;
     }
 
@@ -320,5 +529,24 @@ public sealed unsafe class BTreeCursor
     {
         if (depth < 0)
             throw new InvalidOperationException("cursor is not on a record");
+    }
+
+    // The overlay entry at Position is the next candidate in the direction of travel. When the
+    // overlay and the stored tree hold the same key, the overlay entry wins.
+    private sealed class MergeState
+    {
+        public bool Active;
+        public bool Forward;
+        public int Version;
+        public OverlayPosition Position;
+        public byte[]? Key;
+        public byte[]? Value;
+
+        public void Clear()
+        {
+            Active = false;
+            Key = null;
+            Value = null;
+        }
     }
 }

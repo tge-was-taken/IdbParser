@@ -32,6 +32,7 @@ public sealed unsafe class BTree
     private readonly PageFormat format;
     private readonly long sectionPages;
     private BTreeCursor? cachedCursor;
+    private Id0Overlay? overlay;
 
     internal BTree(Section section)
     {
@@ -84,6 +85,11 @@ public sealed unsafe class BTree
 
     public uint FirstFreePage { get; }
 
+    /// <summary>Pending changes that lookups and cursors merge with the stored records; null until edits start.</summary>
+    public Id0Overlay? Overlay => overlay;
+
+    public Id0Overlay GetOrCreateOverlay() => overlay ??= new Id0Overlay();
+
     /// <summary>Pages that fit in the section, including page 0 and free pages.</summary>
     public long SectionPageCount => sectionPages;
 
@@ -114,6 +120,17 @@ public sealed unsafe class BTree
 
     /// <summary>Point lookup without a cursor; allocates nothing.</summary>
     public bool TryGetValue(scoped ReadOnlySpan<byte> key, out ReadOnlySpan<byte> value)
+    {
+        if (overlay is not null && overlay.TryGetEntry(key, out byte[]? changed))
+        {
+            value = changed;
+            return changed is not null;
+        }
+        return TryGetStoredValue(key, out value);
+    }
+
+    /// <summary>Point lookup in the stored records only.</summary>
+    public bool TryGetStoredValue(scoped ReadOnlySpan<byte> key, out ReadOnlySpan<byte> value)
     {
         value = default;
         uint pageNumber = RootPage;

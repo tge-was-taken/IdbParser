@@ -1,4 +1,5 @@
 using System.Text;
+using IdbParser.Database;
 using IdbParser.Id0;
 
 namespace IdbParser.Netnodes;
@@ -163,7 +164,183 @@ public readonly struct Netnode
         return new NetnodeEnumerator(store, key[..length]);
     }
 
+    /// <summary>Sets the netnode value (tag 'V'). Edits go to the tree's overlay, created on first use.</summary>
+    public void SetValue(ReadOnlySpan<byte> value) => SetTagRecord(NetnodeTag.Value, value);
+
+    public void DeleteValue() => DeleteTagRecord(NetnodeTag.Value);
+
+    public void SetSupval(ulong index, ReadOnlySpan<byte> value, NetnodeTag tag = NetnodeTag.Sup)
+    {
+        Span<byte> key = stackalloc byte[NetnodeKey.MaxArrayKeyLength];
+        int length = NetnodeKey.WriteIndex(key, Id, tag, index, WordSize);
+        Overlay.Set(key[..length], value);
+    }
+
+    public void DeleteSupval(ulong index, NetnodeTag tag = NetnodeTag.Sup)
+    {
+        Span<byte> key = stackalloc byte[NetnodeKey.MaxArrayKeyLength];
+        int length = NetnodeKey.WriteIndex(key, Id, tag, index, WordSize);
+        Overlay.Delete(key[..length]);
+    }
+
+    public void SetAltval(ulong index, ulong value, NetnodeTag tag = NetnodeTag.Alt)
+    {
+        Span<byte> bytes = stackalloc byte[8];
+        int length = RecordWriter.WriteAltval(value, WordSize, bytes);
+        SetSupval(index, bytes[..length], tag);
+    }
+
+    public void DeleteAltval(ulong index, NetnodeTag tag = NetnodeTag.Alt) => DeleteSupval(index, tag);
+
+    public void SetHashval(scoped ReadOnlySpan<byte> hashKey, ReadOnlySpan<byte> value, NetnodeTag tag = NetnodeTag.Hash)
+    {
+        Span<byte> key = stackalloc byte[2 + 8 + Id0Overlay.MaxKeyLength];
+        int length = NetnodeKey.WriteHash(key, Id, tag, hashKey, WordSize);
+        Overlay.Set(key[..length], value);
+    }
+
+    public void DeleteHashval(scoped ReadOnlySpan<byte> hashKey, NetnodeTag tag = NetnodeTag.Hash)
+    {
+        Span<byte> key = stackalloc byte[2 + 8 + Id0Overlay.MaxKeyLength];
+        int length = NetnodeKey.WriteHash(key, Id, tag, hashKey, WordSize);
+        Overlay.Delete(key[..length]);
+    }
+
+    /// <summary>Replaces the blob at <paramref name="start"/> with <paramref name="data"/> in chunks of up to 1024 bytes.</summary>
+    public void SetBlob(ulong start, NetnodeTag tag, ReadOnlySpan<byte> data)
+    {
+        DeleteBlob(start, tag);
+        ulong index = start;
+        for (int offset = 0; offset < data.Length; offset += Id0Overlay.MaxValueLength)
+        {
+            SetSupval(index, data.Slice(offset, Math.Min(Id0Overlay.MaxValueLength, data.Length - offset)), tag);
+            index = (index + 1) & store.WordMask;
+        }
+    }
+
+    /// <summary>Deletes the consecutive elements start, start + 1, ... that make up a blob.</summary>
+    public void DeleteBlob(ulong start, NetnodeTag tag)
+    {
+        ulong index = start & store.WordMask;
+        while (TryGetSupval(index, out _, tag))
+        {
+            DeleteSupval(index, tag);
+            index = (index + 1) & store.WordMask;
+        }
+    }
+
+    /// <summary>
+    /// Sets the node name and its 'N' + name lookup key. Names over 511 bytes go to a long name
+    /// blob (spec: ID0 netnode keys, long names). Throws if another node has the name.
+    /// </summary>
+    public void SetName(ReadOnlySpan<byte> name)
+    {
+        if (name.IsEmpty)
+            throw new ArgumentException("name is empty", nameof(name));
+        if (store.TryGetNodeId(name, out ulong owner))
+        {
+            if (owner == Id)
+                return;
+            throw new InvalidOperationException($"name is in use by node 0x{owner:X}");
+        }
+        DeleteName();
+        int word = WordSize;
+        Span<byte> nodeId = stackalloc byte[8];
+        RecordWriter.WriteAltval(Id, word, nodeId);
+        if (1 + name.Length <= Id0Overlay.MaxKeyLength)
+        {
+            SetTagRecord(NetnodeTag.Name, name);
+            Span<byte> key = stackalloc byte[Id0Overlay.MaxKeyLength];
+            key[0] = NetnodeKey.NamePrefix;
+            name.CopyTo(key[1..]);
+            Overlay.Set(key[..(1 + name.Length)], nodeId[..word]);
+            return;
+        }
+        ulong nameId = store.GetNextLongNameId();
+        Span<byte> reference = stackalloc byte[2 + 8];
+        reference[0] = NetnodeKey.NamePrefix;
+        reference[1] = 0;
+        NetnodeKey.WriteWord(reference[2..], nameId, word);
+        store.GetNode(store.InternalNodeBase).SetBlob(nameId * NetnodeStore.LongNameIndexStride, NetnodeTag.Sup, name);
+        SetTagRecord(NetnodeTag.Name, reference[1..(2 + word)]);
+        Overlay.Set(reference[..(2 + word)], nodeId[..word]);
+    }
+
+    public void SetName(string name)
+    {
+        byte[] utf8 = Encoding.UTF8.GetBytes(name);
+        SetName(utf8);
+    }
+
+    /// <summary>Deletes the name, its lookup key and a long name blob.</summary>
+    public void DeleteName()
+    {
+        if (!TryGetName(out var name))
+            return;
+        int word = WordSize;
+        Span<byte> key = stackalloc byte[Id0Overlay.MaxKeyLength];
+        key[0] = NetnodeKey.NamePrefix;
+        int length;
+        if (NetnodeStore.IsLongNameReference(name, word))
+        {
+            ulong nameId = NetnodeKey.ReadWord(name[1..], word);
+            name.CopyTo(key[1..]);
+            length = 1 + name.Length;
+            store.GetNode(store.InternalNodeBase).DeleteBlob(nameId * NetnodeStore.LongNameIndexStride, NetnodeTag.Sup);
+        }
+        else
+        {
+            var text = TrimNul(name);
+            text.CopyTo(key[1..]);
+            length = 1 + text.Length;
+        }
+        if (store.Tree.TryGetValue(key[..length], out var owner) && NetnodeKey.ReadLittleEndian(owner) == Id)
+            Overlay.Delete(key[..length]);
+        DeleteTagRecord(NetnodeTag.Name);
+    }
+
+    /// <summary>Deletes every record of the node and its name lookup key.</summary>
+    public void Delete()
+    {
+        DeleteName();
+        Span<byte> prefix = stackalloc byte[9];
+        int prefixLength = NetnodeKey.WriteNode(prefix, Id, WordSize);
+        Span<byte> key = stackalloc byte[BTree.MaxKeyLength];
+        var cursor = store.Tree.RentCursor();
+        try
+        {
+            bool valid = cursor.Seek(prefix[..prefixLength]);
+            while (valid && cursor.Key.StartsWith(prefix[..prefixLength]))
+            {
+                var current = cursor.Key;
+                current.CopyTo(key);
+                Overlay.Delete(key[..current.Length]);
+                valid = cursor.MoveNext();
+            }
+        }
+        finally
+        {
+            store.Tree.ReturnCursor(cursor);
+        }
+    }
+
     public override string ToString() => $"node 0x{Id:X}";
+
+    private Id0Overlay Overlay => store.Tree.GetOrCreateOverlay();
+
+    private void SetTagRecord(NetnodeTag tag, ReadOnlySpan<byte> value)
+    {
+        Span<byte> key = stackalloc byte[NetnodeKey.MaxArrayKeyLength];
+        int length = NetnodeKey.WriteTag(key, Id, tag, WordSize);
+        Overlay.Set(key[..length], value);
+    }
+
+    private void DeleteTagRecord(NetnodeTag tag)
+    {
+        Span<byte> key = stackalloc byte[NetnodeKey.MaxArrayKeyLength];
+        int length = NetnodeKey.WriteTag(key, Id, tag, WordSize);
+        Overlay.Delete(key[..length]);
+    }
 
     private bool TryGetTagRecord(NetnodeTag tag, out ReadOnlySpan<byte> value)
     {
