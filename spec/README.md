@@ -1214,7 +1214,19 @@ the database keep their references by name, also when another edit saves the TIL
 kernel32-v6.5 resaved by IDA 9.3, all TIL format 0x12 or later). A name that is
 no local type stays by name when no base TIL has it (I:e9, `nosuch`), but a
 base TIL type is copied into the local types as well (I:e10, `MSG`); the
-library cannot see the base TILs, so it refuses such names.
+library cannot see the base TILs yet, so it refuses such names.
+
+Copies from a base TIL (I:np_u t2 b1, base `mssdk64_win7`: `ltset` of
+`typedef MEMORYSTATUSEX t2a` and `typedef SYSTEM_INFO *t2b`, neither name a
+local type):
+
+| Fact | Observed |
+|---|---|
+| what is copied | a type named directly (not behind a pointer) and, recursively, the types its own definition names directly: `MEMORYSTATUSEX` (376), its target `_MEMORYSTATUSEX` (377), that struct's member type `DWORDLONG` (378); `ULONGLONG` and `DWORD` were local types already. `SYSTEM_INFO` behind the pointer is not copied and stays by name |
+| ordinals | the edited type first (t2a 375), then the copies depth first; the next edit continues after them (t2b 379) |
+| TIL bucket order | t2a, MEMORYSTATUSEX, t2b, DWORDLONG, _MEMORYSTATUSEX: the last two copies were stored again after t2b (not yet explained) |
+| ID0 | tid nodes in the same depth-first order (`$$ t2a`, `$$ MEMORYSTATUSEX`, `$$ _MEMORYSTATUSEX`, `$$ DWORDLONG`, then the member nodes `$$ _MEMORYSTATUSEX.<member>`, then `$$ t2b`); typedef and member xrefs (`d`/`D` = 03) as for added types, also to existing local types (`DWORD`, `ULONGLONG`) |
+| folders | the root record of `$ dirtree/tinfos` was deleted (not yet explained; IDA rebuilds a missing tree) |
 
 Databases from before IDA 9.0 list structs and enums in `$ structs` and
 `$ enums` (altval i = struct or enum node id + 1, altval -1 = count). IDA 9.3 converts
