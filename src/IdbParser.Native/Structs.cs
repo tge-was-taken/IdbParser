@@ -149,3 +149,34 @@ internal unsafe struct NetnodeRecordNative
     public byte* Value;
     public nuint ValueLength;
 }
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct TilInfoRecord
+{
+    public uint Format;
+    public uint Flags;
+    public uint TypeCount;
+    public uint SymbolCount;
+    public uint MacroCount;
+    public uint NextOrdinal;
+    public int PointerSize;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct EntryPointRecord
+{
+    public ulong Ordinal;
+    public ulong Address;
+    public byte* Name;
+    public byte* Forwarder;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct ImportRecord
+{
+    public ulong Address;
+    public ulong Ordinal;
+    public int ModuleIndex;
+    public byte* Module;
+    public byte* Name;
+}

@@ -264,6 +264,53 @@ idb_status idb_rename_type(idb_db *db, uint64_t ordinal, const char *name);
 idb_status idb_delete_type(idb_db *db, uint64_t ordinal);
 idb_status idb_set_type_alias(idb_db *db, uint64_t source, uint64_t target);
 
+/* Entry points and imports. Strings stay valid until the cursor's next call. */
+
+typedef struct idb_entry_point {
+    uint64_t ordinal; /* export ordinal, or the address when the entry has none */
+    uint64_t address;
+    const char *name;
+    const char *forwarder; /* NULL when absent */
+} idb_entry_point;
+
+idb_status idb_entry_points(idb_db *db, idb_cursor **cursor);
+idb_status idb_entry_points_next(idb_cursor *cursor, idb_entry_point *entry);
+
+typedef struct idb_import {
+    uint64_t address;
+    uint64_t ordinal; /* imports by ordinal, else 0 */
+    int32_t module_index;
+    const char *module;
+    const char *name; /* NULL for imports by ordinal */
+} idb_import;
+
+/* One record per imported item, module by module. */
+idb_status idb_imports(idb_db *db, idb_cursor **cursor);
+idb_status idb_imports_next(idb_cursor *cursor, idb_import *item);
+
+/* Standalone .til files. Cursors from idb_til_types are read with idb_types_next. */
+
+typedef struct idb_til idb_til;
+
+typedef struct idb_til_info {
+    uint32_t format;
+    uint32_t flags;
+    uint32_t type_count;
+    uint32_t symbol_count;
+    uint32_t macro_count;
+    uint32_t next_ordinal;
+    int32_t pointer_size;
+} idb_til_info;
+
+/* til_directory (may be NULL): folder with the base TILs the file names. Missing ones are skipped. */
+idb_status idb_til_open(const char *path, const char *til_directory, idb_til **til);
+idb_status idb_til_close(idb_til *til);
+idb_status idb_til_get_info(idb_til *til, idb_til_info *info);
+idb_status idb_til_get_description(idb_til *til, char **text);
+idb_status idb_til_types(idb_til *til, idb_cursor **cursor);
+idb_status idb_til_find_type(idb_til *til, const char *name, uint64_t *ordinal);
+idb_status idb_til_print_type(idb_til *til, uint64_t ordinal, char **declaration);
+
 /* Netnodes. A tag is the key byte after the node id: 'A' alt, 'S' sup, 'H' hash, 'V' value, 'N' name. */
 
 typedef struct idb_netnode_record {

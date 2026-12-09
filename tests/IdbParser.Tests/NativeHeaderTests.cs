@@ -15,6 +15,9 @@ public partial class NativeHeaderTests
         ["idb_comment"] = "CommentRecordNative",
         ["idb_type"] = "TypeRecord",
         ["idb_netnode_record"] = "NetnodeRecordNative",
+        ["idb_entry_point"] = "EntryPointRecord",
+        ["idb_import"] = "ImportRecord",
+        ["idb_til_info"] = "TilInfoRecord",
     };
 
     private static readonly Dictionary<string, string> CTypes = new()

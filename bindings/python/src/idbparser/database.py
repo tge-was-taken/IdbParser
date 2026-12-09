@@ -209,6 +209,35 @@ class LocalType:
 
 
 @dataclass(frozen=True)
+class EntryPoint:
+    ordinal: int
+    address: int
+    name: str
+    forwarder: str | None
+
+
+@dataclass(frozen=True)
+class Import:
+    module_index: int
+    module: str
+    address: int
+    ordinal: int
+    name: str | None
+
+
+@dataclass(frozen=True)
+class TilInfo:
+    format: int
+    flags: int
+    type_count: int
+    symbol_count: int
+    macro_count: int
+    next_ordinal: int
+    pointer_size: int
+    description: str
+
+
+@dataclass(frozen=True)
 class NetnodeRecord:
     tag: str
     index: int | None
@@ -498,6 +527,102 @@ class LocalTypes:
         check(lib.idb_set_type_alias(self._db._require_open(), source, target))
 
 
+class EntryPoints:
+    """Entry points in key order (export ordinal, or address when there is none)."""
+
+    def __init__(self, db: Database) -> None:
+        self._db = db
+
+    def __iter__(self) -> Iterator[EntryPoint]:
+        handle = self._db._require_open()
+        return _iterate(lambda c: lib.idb_entry_points(handle, c), lib.idb_entry_points_next, ffi.new("idb_entry_point *"),
+                        lambda r: EntryPoint(r.ordinal, r.address, _decode(r.name) or "", _decode(r.forwarder)))
+
+    def __len__(self) -> int:
+        return sum(1 for _ in self)
+
+
+class Imports:
+    """Imported items, module by module."""
+
+    def __init__(self, db: Database) -> None:
+        self._db = db
+
+    def __iter__(self) -> Iterator[Import]:
+        handle = self._db._require_open()
+        return _iterate(lambda c: lib.idb_imports(handle, c), lib.idb_imports_next, ffi.new("idb_import *"),
+                        lambda r: Import(r.module_index, _decode(r.module) or "", r.address, r.ordinal, _decode(r.name)))
+
+    def __len__(self) -> int:
+        return sum(1 for _ in self)
+
+
+class Til:
+    """A standalone .til file. Use it in a with block or call close()."""
+
+    def __init__(self, path: PathLike, *, til_directory: PathLike | None = None) -> None:
+        self._path = os.fspath(path)
+        output = ffi.new("idb_til **")
+        directory = ffi.NULL if til_directory is None else _encode(os.fspath(til_directory))
+        check(lib.idb_til_open(_encode(self._path), directory, output))
+        self._handle: Any = output[0]
+
+    def __enter__(self) -> Til:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        self.close()
+
+    def __repr__(self) -> str:
+        return f"Til({self._path!r}{'' if self.is_open else ', closed'})"
+
+    @property
+    def is_open(self) -> bool:
+        return getattr(self, "_handle", None) is not None
+
+    def close(self) -> None:
+        if self.is_open:
+            lib.idb_til_close(self._handle)
+            self._handle = None
+
+    def _require_open(self) -> Any:
+        if not self.is_open:
+            raise IdbStateError(lib.IDB_ERR_STATE, "the TIL is closed")
+        return self._handle
+
+    @property
+    def info(self) -> TilInfo:
+        handle = self._require_open()
+        r = ffi.new("idb_til_info *")
+        check(lib.idb_til_get_info(handle, r))
+        output = ffi.new("char **")
+        description = _take_string(lib.idb_til_get_description(handle, output), output) or ""
+        return TilInfo(r.format, r.flags, r.type_count, r.symbol_count, r.macro_count, r.next_ordinal, r.pointer_size, description)
+
+    def __iter__(self) -> Iterator[LocalType]:
+        handle = self._require_open()
+        return _iterate(lambda c: lib.idb_til_types(handle, c), lib.idb_types_next, ffi.new("idb_type *"), LocalTypes._convert)
+
+    def __len__(self) -> int:
+        return self.info.type_count
+
+    def find(self, name: str) -> int | None:
+        ordinal = ffi.new("uint64_t *")
+        return int(ordinal[0]) if check_found(lib.idb_til_find_type(self._require_open(), _encode(name), ordinal)) else None
+
+    def print(self, ordinal: int) -> str | None:
+        output = ffi.new("char **")
+        return _take_string(lib.idb_til_print_type(self._require_open(), ordinal, output), output)
+
+
+def open_til(path: PathLike, **options: Any) -> Til:
+    """Opens a .til file; options are those of Til."""
+    return Til(path, **options)
+
+
 class Netnode:
     """One netnode by id. Tags: 'A' alt, 'S' sup, 'H' hash, 'V' value, 'N' name, or any kernel tag byte."""
 
@@ -699,6 +824,8 @@ class Database:
         self.names = Names(self)
         self.comments = Comments(self)
         self.items = Items(self)
+        self.entry_points = EntryPoints(self)
+        self.imports = Imports(self)
         self.types = LocalTypes(self)
         self.netnodes = Netnodes(self)
         self.btree = BTree(self)

@@ -26,13 +26,13 @@ internal sealed class NativeDatabase(IdbFile file) : IDisposable
 }
 
 /// <summary>State behind an idb_cursor. Fails once its database is closed.</summary>
-internal abstract class Cursor(NativeDatabase database, int slots) : IDisposable
+internal abstract class Cursor(NativeDatabase? database, int slots) : IDisposable
 {
-    protected NativeDatabase Database { get; } = database;
+    protected NativeDatabase? Database { get; } = database;
 
     protected Scratch Memory { get; } = new(slots);
 
-    protected IdbFile File => Database.File;
+    protected IdbFile File => Database?.File ?? throw new InvalidOperationException("the cursor has no database");
 
     public virtual void Dispose() => Memory.Dispose();
 }

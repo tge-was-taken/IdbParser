@@ -4,8 +4,8 @@ using IdbParser.Til;
 
 namespace IdbParser.Native;
 
-/// <summary>Local types by bucket index, with their printed declaration and size.</summary>
-internal sealed class TypeCursor(NativeDatabase database) : Cursor(database, 6)
+/// <summary>Types of a TIL by bucket index, with their printed declaration and size.</summary>
+internal sealed class TypeCursor(NativeDatabase? database, Func<TilFile?> getTil) : Cursor(database, 6)
 {
     private int index;
     private TilFile? printerTil;
@@ -13,7 +13,7 @@ internal sealed class TypeCursor(NativeDatabase database) : Cursor(database, 6)
 
     public unsafe Status Next(TypeRecord* output)
     {
-        var til = File.LocalTypes;
+        var til = getTil();
         if (til is null || index >= til.Types.Count)
             return Status.End;
         if (!ReferenceEquals(til, printerTil))
@@ -84,7 +84,8 @@ internal static unsafe partial class Exports
         try
         {
             ArgumentNullException.ThrowIfNull(cursor);
-            *cursor = Handles.Add(new TypeCursor(Handles.Get<NativeDatabase>(db)));
+            var database = Handles.Get<NativeDatabase>(db);
+            *cursor = Handles.Add(new TypeCursor(database, () => database.File.LocalTypes));
             return Status.Ok;
         }
         catch (Exception e)

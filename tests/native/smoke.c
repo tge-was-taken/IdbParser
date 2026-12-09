@@ -29,7 +29,54 @@ static long get_rss_kib(void)
     return resident * (sysconf(_SC_PAGESIZE) / 1024);
 }
 
-static void read_all(const char *path)
+static void read_entries_imports(idb_db *db)
+{
+    idb_cursor *cursor = NULL;
+    idb_entry_point entry;
+    CHECK(idb_entry_points(db, &cursor) == IDB_OK);
+    while (idb_entry_points_next(cursor, &entry) == IDB_OK)
+        ;
+    CHECK(idb_cursor_free(cursor) == IDB_OK);
+
+    idb_import item;
+    CHECK(idb_imports(db, &cursor) == IDB_OK);
+    while (idb_imports_next(cursor, &item) == IDB_OK)
+        ;
+    CHECK(idb_cursor_free(cursor) == IDB_OK);
+}
+
+/* Returns the number of types. */
+static int read_til(const char *path)
+{
+    idb_til *til = NULL;
+    idb_cursor *cursor = NULL;
+    idb_til_info info;
+    idb_type type;
+    int types = 0;
+    CHECK(idb_til_open(path, NULL, &til) == IDB_OK);
+    CHECK(idb_til_get_info(til, &info) == IDB_OK);
+    char *text = NULL;
+    CHECK(idb_til_get_description(til, &text) == IDB_OK);
+    idb_free(text);
+    CHECK(idb_til_types(til, &cursor) == IDB_OK);
+    while (idb_types_next(cursor, &type) == IDB_OK) {
+        if (types++ == 0) {
+            uint64_t ordinal = 0;
+            CHECK(idb_til_find_type(til, type.name, &ordinal) == IDB_OK);
+            CHECK(idb_til_print_type(til, type.ordinal, &text) == IDB_OK);
+            idb_free(text);
+        }
+    }
+    CHECK(idb_til_close(til) == IDB_OK);
+    /* The cursor outlives its TIL. */
+    CHECK(idb_types_next(cursor, &type) == IDB_ERR_STATE);
+    CHECK(idb_cursor_free(cursor) == IDB_OK);
+    CHECK(idb_til_close(til) == IDB_ERR_HANDLE);
+    CHECK((int64_t)info.type_count == types);
+    return types;
+}
+
+static void read_all(const char *path, const char *til_path)
 {
     idb_db *db = NULL;
     idb_cursor *cursor = NULL;
@@ -74,17 +121,21 @@ static void read_all(const char *path)
     CHECK(idb_btree_record(btree, &key, &key_length, &value, &value_length) == IDB_OK);
     CHECK(idb_btree_cursor_free(btree) == IDB_OK);
 
+    read_entries_imports(db);
     CHECK(idb_close(db) == IDB_OK);
+    if (til_path != NULL)
+        read_til(til_path);
 }
 
 int main(int argc, char **argv)
 {
     if (argc < 3) {
-        fprintf(stderr, "usage: smoke <database> <output dir> [cycles]\n");
+        fprintf(stderr, "usage: smoke <database> <output dir> [cycles] [til file]\n");
         return 2;
     }
     const char *path = argv[1];
     int cycles = argc > 3 ? atoi(argv[3]) : 0;
+    const char *til_path = argc > 4 ? argv[4] : NULL;
     printf("idbparser %s\n", idb_version());
 
     idb_db *db = NULL;
@@ -127,6 +178,13 @@ int main(int argc, char **argv)
     printf("%d segments, %d functions, %llu names\n", segments, functions, (unsigned long long)name_count);
     CHECK(segments > 0 && functions > 0);
 
+    idb_function tails[64];
+    size_t tail_count = 0;
+    CHECK(idb_get_function_tails(db, first_function, tails, 64, &tail_count) == IDB_OK);
+    read_entries_imports(db);
+    if (til_path != NULL)
+        CHECK(read_til(til_path) > 0);
+
     uint64_t root = 0, value = 0;
     CHECK(idb_netnode_find(db, "Root Node", &root) == IDB_OK);
     CHECK(root == info.root_node_id);
@@ -161,7 +219,7 @@ int main(int argc, char **argv)
     if (cycles > 0) {
         long before = 0;
         for (int i = 0; i < cycles; i++) {
-            read_all(path);
+            read_all(path, til_path);
             if (i == cycles / 10)
                 before = get_rss_kib();
         }
