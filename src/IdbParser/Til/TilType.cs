@@ -85,6 +85,7 @@ public enum FunctionAttributes : ushort
     High = 0x0008,
     Static = 0x0010,
     Virtual = 0x0020,
+    ExplicitLocations = 0x0200,
     Const = 0x0400,
     Constructor = 0x0800,
     Destructor = 0x1000,
@@ -188,19 +189,60 @@ public sealed class ArrayType(TilType element, uint count) : TilType
     public int Alignment { get; init; }
 }
 
-/// <summary>
-/// Argument location. <see cref="Code"/> is the dt after 0xFF in the long form (kind in the low 4
-/// bits), or -1 for the one- and two-byte short forms.
-/// </summary>
-public readonly record struct ArgLocation(byte Kind, uint Value1, uint Value2)
+public enum ArgLocationKind : byte
 {
-    public int Code { get; init; } = -1;
-
-    /// <summary>Scattered location (kind 2): the parts, each three dt values.</summary>
-    public ArgLocationPart[]? Parts { get; init; }
+    None,
+    Stack,
+    Scattered,
+    Register,
+    RegisterPair,
+    RegisterRelative,
+    Static,
 }
 
-public readonly record struct ArgLocationPart(int Info, int Offset, int Size);
+/// <summary>
+/// Where a usercall argument or return value is passed (spec TIL "Argument locations"). Register numbers
+/// index the processor's register names (<see cref="RegisterNames"/>).
+/// </summary>
+public readonly record struct ArgLocation
+{
+    public ArgLocationKind Kind { get; init; }
+
+    /// <summary>Register, the low register of a pair, or the base of a register-relative location.</summary>
+    public int Register { get; init; }
+
+    /// <summary>The high register of a pair.</summary>
+    public int Register2 { get; init; }
+
+    /// <summary>Byte offset of the value inside <see cref="Register"/>.</summary>
+    public int RegisterOffset { get; init; }
+
+    /// <summary>Stack offset, register-relative displacement, or static address.</summary>
+    public long Offset { get; init; }
+
+    /// <summary>Scattered location: the pieces in order.</summary>
+    public ArgLocationPart[]? Parts { get; init; }
+
+    /// <summary>Stored in the 0xFF form even though a short form exists.</summary>
+    public bool IsLongForm { get; init; }
+
+    /// <summary>
+    /// Short stack form (0x80): the offset is not stored. IDA reads it as 0 when the function has
+    /// FTI_EXPLOCS and computes it from the preceding stack arguments otherwise.
+    /// </summary>
+    public bool IsImplicitStack => Kind == ArgLocationKind.Stack && !IsLongForm && Offset == 0;
+
+    public static ArgLocation FromRegister(int register, int offset = 0) =>
+        new() { Kind = ArgLocationKind.Register, Register = register, RegisterOffset = offset };
+
+    public static ArgLocation FromRegisterPair(int low, int high) =>
+        new() { Kind = ArgLocationKind.RegisterPair, Register = low, Register2 = high };
+
+    public static ArgLocation FromStack(long offset) => new() { Kind = ArgLocationKind.Stack, Offset = offset, IsLongForm = offset != 0 };
+}
+
+/// <summary>A piece of a scattered location: <see cref="Size"/> bytes at <see cref="Offset"/> in the value.</summary>
+public readonly record struct ArgLocationPart(ArgLocation Location, int Offset, int Size);
 
 public sealed class FunctionArg(string? name, TilType type)
 {
@@ -212,6 +254,7 @@ public sealed class FunctionArg(string? name, TilType type)
     public byte[]? RawComment { get; init; }
     public ArgLocation? Location { get; init; }
 
+    public const uint HiddenFlag = 0x1;
     public const uint ArrayFlag = 0x8;
 
     /// <summary>funcarg flags: 1 hidden, 2 return pointer, 4 struct pointer, 8 array pointer, 0x10 unused.</summary>

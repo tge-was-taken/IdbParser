@@ -231,52 +231,63 @@ public sealed class TypeEncoder
 
     private void WriteArgLocation(ArgLocation location)
     {
-        if (location.Code < 0)
+        if (!location.IsLongForm)
         {
             switch (location.Kind)
             {
-                case 1 when location.Value1 == 0:
+                case ArgLocationKind.Stack when location.Offset == 0:
                     WriteByte(0x80);
                     return;
-                case 3 when location.Value1 < 0x7E:
-                    WriteByte((byte)(location.Value1 + 1));
+                case ArgLocationKind.Register when location.Register is >= 0 and < 0x7F && location.RegisterOffset == 0:
+                    WriteByte((byte)(location.Register + 1));
                     return;
-                case 4 when location.Value1 is >= 1 and < 0x7F && location.Value2 < 0xFF:
-                    WriteByte((byte)(0x80 | location.Value1));
-                    WriteByte((byte)(location.Value2 + 1));
+                case ArgLocationKind.RegisterPair when location.Register is >= 0 and < 0x7E && location.Register2 is >= 0 and < 0x7F:
+                    WriteByte((byte)(0x81 + location.Register));
+                    WriteByte((byte)(location.Register2 + 1));
                     return;
             }
         }
-        int code = location.Code >= 0 ? location.Code : location.Kind == 2 ? 2 | (location.Parts?.Length ?? 0) << 5 : location.Kind;
         WriteByte(0xFF);
-        WriteDt(code);
-        switch (code & 0xF)
+        switch (location.Kind)
         {
-            case 0:
-                break;
-            case 1:
-            case 6:
-                WriteDe(location.Value1);
-                break;
-            case 2:
-                foreach (var part in location.Parts ?? [])
+            case ArgLocationKind.Scattered:
+                var parts = location.Parts ?? [];
+                WriteDt(0x80 + parts.Length);
+                foreach (var part in parts)
                 {
-                    WriteDt(part.Info);
+                    WriteArgLocation(part.Location);
                     WriteDt(part.Offset);
-                    WriteDt(part.Size);
+                    WriteDe((uint)part.Size);
                 }
-                break;
-            case 3:
-            case 4:
-                WriteDt((int)location.Value1);
-                break;
-            case 5:
-                WriteDt((int)location.Value1);
-                WriteDe(location.Value2);
-                break;
+                return;
+            case ArgLocationKind.Stack or ArgLocationKind.Static:
+                WriteByte((byte)(0x20 + location.Kind));
+                WriteDe64(location.Offset);
+                return;
+            case ArgLocationKind.Register:
+                WriteByte(0x23);
+                WriteDt(location.Register);
+                WriteDt(location.RegisterOffset);
+                return;
+            case ArgLocationKind.RegisterPair:
+                WriteByte(0x24);
+                WriteDt(location.Register);
+                WriteDt(location.Register2);
+                return;
+            case ArgLocationKind.RegisterRelative:
+                WriteByte(0x25);
+                WriteDt(location.Register);
+                WriteDe64(location.Offset);
+                return;
             default:
-                throw new ArgumentException($"custom argument location 0x{code:X}");
+                throw new ArgumentException($"argument location kind {location.Kind} has no stored form");
         }
+    }
+
+    private void WriteDe64(long value)
+    {
+        WriteDe((uint)value);
+        WriteDe((uint)((ulong)value >> 32));
     }
 
     private void WriteUdt(UdtType udt)

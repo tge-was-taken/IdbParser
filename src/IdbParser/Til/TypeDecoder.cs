@@ -14,6 +14,7 @@ internal ref struct TypeDecoder
     private readonly TilHeader header;
     private int nameCount;
     private int commentCount;
+    private int locationDepth;
 
     private TypeDecoder(TilHeader header, ReadOnlySpan<byte> type, ReadOnlySpan<byte> fieldNames, ReadOnlySpan<byte> fieldComments)
     {
@@ -229,7 +230,7 @@ internal ref struct TypeDecoder
         var tah = reader.ReadTah();
         var cc = (CallingConvention)(cm >> 4);
         bool special = cc is CallingConvention.UserVars or CallingConvention.UserPurge or CallingConvention.UserCall;
-        var returnType = ReadType();
+        var returnType = ReadLocatedType(special);
         ArgLocation? returnLocation = null;
         if (special && returnType is not BasicType { Kind: TypeKind.Void })
             returnLocation = ReadArgLocation();
@@ -250,7 +251,7 @@ internal ref struct TypeDecoder
                 }
                 string? name = NextName();
                 string? comment = NextComment(out byte[]? rawComment);
-                var type = ReadType();
+                var type = ReadLocatedType(special);
                 ArgLocation? location = special ? ReadArgLocation() : null;
                 args[i] = new FunctionArg(name, type) { Comment = comment, RawComment = rawComment, Location = location, Flags = argFlags };
             }
@@ -267,6 +268,23 @@ internal ref struct TypeDecoder
             IsVolatile = isVolatile,
             Tah = tah,
         };
+    }
+
+    // A type followed by an argument location: struct, union and enum references in it take no SDACL
+    // block, as the location's first byte may look like one (V:np_u-loc `C1 42`, the pair xmm1:xmm0).
+    private TilType ReadLocatedType(bool located)
+    {
+        if (!located)
+            return ReadType();
+        locationDepth++;
+        try
+        {
+            return ReadType();
+        }
+        finally
+        {
+            locationDepth--;
+        }
     }
 
     private void ReadSpoiled(int count, List<SpoiledRegister> spoiled)
@@ -286,46 +304,55 @@ internal ref struct TypeDecoder
         }
     }
 
+    // Short forms: 0x80 stack, 0x01-0x7F register + 1, 0x81-0xFE + byte: pair of (low + 1) and (high + 1).
     private ArgLocation ReadArgLocation()
     {
         byte t = reader.ReadByte();
-        if (t != 0xFF)
-        {
-            int reg = t & 0x7F;
-            if (t <= 0x80)
-                return reg == 0 ? new ArgLocation(1, 0, 0) : new ArgLocation(3, (uint)(reg - 1), 0);
-            byte c = reader.ReadByte();
-            return c == 0 ? new ArgLocation(0, 0, 0) : new ArgLocation(4, (uint)reg, (uint)(c - 1));
-        }
-        int kind = reader.ReadDt();
-        var location = ReadLongArgLocation(kind);
-        return location with { Code = kind };
+        if (t == 0xFF)
+            return ReadLongArgLocation();
+        if (t == 0x80)
+            return new ArgLocation { Kind = ArgLocationKind.Stack };
+        if (t < 0x80)
+            return ArgLocation.FromRegister(t - 1);
+        byte high = reader.ReadByte();
+        return ArgLocation.FromRegisterPair((t & 0x7F) - 1, high - 1);
     }
 
-    private ArgLocation ReadLongArgLocation(int kind)
+    // After 0xFF: a byte 0x20 + kind, or dt 0x80 + part count for a scattered location.
+    private ArgLocation ReadLongArgLocation()
     {
-        switch (kind & 0xF)
+        if ((reader.Peek() & 0x80) != 0)
         {
-            case 0:
-                return new ArgLocation(0, 0, 0);
-            case 1:
-            case 6:
-                return new ArgLocation((byte)(kind & 0xF), reader.ReadDe(), 0);
-            case 2:
-                int count = kind >> 5 & 7;
-                var parts = new ArgLocationPart[count];
-                for (int i = 0; i < count; i++)
-                    parts[i] = new ArgLocationPart(reader.ReadDt(), reader.ReadDt(), reader.ReadDt());
-                return new ArgLocation(2, (uint)count, 0) { Parts = parts };
-            case 3:
-            case 4:
-                return new ArgLocation((byte)(kind & 0xF), (uint)reader.ReadDt(), 0);
-            case 5:
-                uint register = (uint)reader.ReadDt();
-                return new ArgLocation(5, register, reader.ReadDe());
-            default:
-                throw new InvalidDataException($"custom argument location 0x{kind:X}");
+            int count = reader.ReadDt() - 0x80;
+            var parts = new ArgLocationPart[count];
+            for (int i = 0; i < count; i++)
+            {
+                var location = ReadArgLocation();
+                int offset = reader.ReadDt();
+                parts[i] = new ArgLocationPart(location, offset, (int)reader.ReadDe());
+            }
+            return new ArgLocation { Kind = ArgLocationKind.Scattered, Parts = parts, IsLongForm = true };
         }
+        byte kind = reader.ReadByte();
+        return (kind - 0x20) switch
+        {
+            (int)ArgLocationKind.Stack => new ArgLocation { Kind = ArgLocationKind.Stack, Offset = ReadDe64(), IsLongForm = true },
+            (int)ArgLocationKind.Register => ArgLocation.FromRegister(reader.ReadDt(), reader.ReadDt()) with { IsLongForm = true },
+            (int)ArgLocationKind.RegisterPair => ArgLocation.FromRegisterPair(reader.ReadDt(), reader.ReadDt()) with { IsLongForm = true },
+            (int)ArgLocationKind.RegisterRelative => new ArgLocation
+            {
+                Kind = ArgLocationKind.RegisterRelative, Register = reader.ReadDt(), Offset = ReadDe64(), IsLongForm = true,
+            },
+            (int)ArgLocationKind.Static => new ArgLocation { Kind = ArgLocationKind.Static, Offset = ReadDe64(), IsLongForm = true },
+            _ => throw new InvalidDataException($"argument location kind 0x{kind:X2} at {reader.Position - 1}"),
+        };
+    }
+
+    // A 64-bit value as two de: low 32 bits, then high 32 bits.
+    private long ReadDe64()
+    {
+        uint low = reader.ReadDe();
+        return (long)((ulong)reader.ReadDe() << 32 | low);
     }
 
     private TilType ReadUdt(bool isUnion, bool isConst, bool isVolatile)
@@ -515,7 +542,8 @@ internal ref struct TypeDecoder
                 throw new InvalidDataException($"{inner.Remaining} bytes after the name in a '=' reference payload");
         }
         var reference = ParseReferenceName(payload, kind, isConst, isVolatile, typeStringPayload);
-        reference.Tah = reader.ReadSdacl();
+        if (locationDepth == 0)
+            reference.Tah = reader.ReadSdacl();
         return reference;
     }
 

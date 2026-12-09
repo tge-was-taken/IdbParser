@@ -44,6 +44,8 @@ Facts marked only with a source tag have no sample that confirms them.
 | np_u-dt | 9.3 | IDA2 | v910 | an np_u copy with names folders `/A`, `/A/B`, `/C` made by idat 9.3 (`edits.py` mkdir and move) |
 | np_u-seg | 9.3 | IDA2 | v910 | an np_u copy with segment NEWSEG 0x140040000-0x140042000 and three data items made by idat 9.3 (`edits.py` segadd, data) |
 | FlawedGrace, ComRAT-Orchestrator | 7.5 | IDA1 / IDA2 | v6 | `resources/idbs/` in [rs]; version 0 folder records with user folders in `funcs` and `tinfos` |
+| np_u-loc | 9.3 | IDA2 | v910 | an np_u copy with 31 usercall prototypes (every argument location kind, registers above 0x7F) and 4 switches with chosen fields, made by idat 9.3 (`scripts/groundtruth/export_addr.sh`, `apply_cdecl`, `set_switch_info`) |
+| p5r-main | 9.3 | IDA2 | v910 | a 493 MB AArch64 ELF database (not in the samples folder), 89 usercall prototypes and 2,496 switches; observed read-only, with IDA output from a copy |
 | k75-dt, k76-dt | 7.5 / 7.6 | IDA2 / IDA1 | v6 | kernel32-v7.5.i64 and kernel32-v7.6.idb with names folder `/A` and functions folder `/F` added by the library (`scratch/craftdt`), in the stored record form; loaded by IDA 9.3 with the folders shown |
 
 IDA 9.3 load tests run idat in batch mode on copies written by idbparser or
@@ -751,6 +753,47 @@ in the 54 samples (V:all, netnode sweep).
 | g, p, l | NSUP_GR_INFO, NALT_GR_LAYX, NSUP_GR_LAYT | graph group info and layouts | g, p |
 | N | | name | yes |
 
+#### Address types
+
+The type of a function or data item is on its address node: supval 0x3000 + 2n holds the type
+string and 0x3001 + 2n the field names (n = 0, 1, ... while the index exists); the chunks of each
+stream are joined in order ([rs] `addr_info.rs`). Both streams end with a NUL byte, which is not part
+of the type string (V:p5r-main, np_u). Field names are p_strings as in a TIL entry; there are no
+field comments. Ordinal references (`#` + de) name local types of the database TIL. All 40,649
+typed addresses of p5r-main and the typed addresses of every sample have one chunk per stream
+(V:all).
+
+#### Switch information
+
+Supval 8 (NSUP_SWITCH) on the indirect jump holds `switch_info_t` ([sdk nalt.hpp] for the field
+names and meanings) as packed integers (see Packed integers; "ea" is dq in IDA2, dd in IDA1)
+(V:p5r-main 2,496 switches and V:np_u-loc 4 switches against IDA's `get_switch_info`; I:np_u-loc
+for which fields `set_switch_info` stores):
+
+| Field | Encoding | Notes |
+|---|---|---|
+| flags | dd | SWI_* bits; 0x800000 (SWI_VERSION) means the version 2 fields follow |
+| ncases | dw | `FF 7F FF` = 0x7FFF |
+| jumps | ea | jump table address |
+| values / lowcase | ea | value table if SWI_SPARSE, else the lowest case |
+| defjump | ea | BADADDR (all ones) when there is no default |
+| startea | ea | first instruction of the idiom; BADADDR possible |
+| jcases | dd | jump table entries of an indirect switch |
+| ind_lowcase | ea | signed |
+| elbase | ea | IDA stores 0 when SWI_ELBASE is clear, whatever the field held |
+| regnum | dd | -1 is `FF FF FF FF FF` |
+| regdtype | byte | values seen 0, 2, 3, 7; a dd reads the same for them |
+| custom | ea | |
+| version | dd | only with SWI_VERSION; 2 in every sample |
+| expr_ea | ea | stored + 1, so BADADDR is `00 00` |
+| marks | dd n, then n ea | each mark as the difference from the previous one, the first from startea (wrapping) |
+
+A switch without SWI_VERSION ends after custom; IDA reports it as version 2 with SWI_VERSION set
+and expr_ea BADADDR (I:np_u-loc). Element sizes come from the flags as in [sdk nalt.hpp]
+`get_jtable_element_size` (J32/JSIZE: none 2, J32 4, JSIZE 1, both 8) and the shift from bits
+7-8. P5R jump 0x2AF8: flags 0x841300, 0x59 cases, table 0x1535C70, 2-byte elements, shift 2,
+lowcase 2, default 0x336C, elbase 0x2AFC, register 137 (X8).
+
 ### Netnode kinds
 
 The 54 samples hold 166 named netnode kinds (`$ ` names) besides Root Node,
@@ -1064,13 +1107,62 @@ After the first byte ([sdk typeinf.hpp] [rs] `til/*.rs`):
 |---|---|
 | pointer | [closure data if flags 3] [TAH attributes] pointee type |
 | array | non-based: dt element count; based: da; [TAH] element type |
-| function | [spoiled register list if CM_CC_SPOILED] cm byte; [TAH] return type; [argloc if special cc]; unless VoidArg: dt N, then N x ([0xFF + de flags] type [argloc]). The flags come before the argument they belong to (V:ntapi64_win10 `NtWaitForMultipleObjects`: `0xFF 0x48` precedes arg 2) |
+| function | [spoiled register list if CM_CC_SPOILED] cm byte; [TAH] return type; [argloc if special cc, see Argument locations]; unless VoidArg: dt N, then N x ([0xFF + de flags] type [argloc]). The flags come before the argument they belong to (V:ntapi64_win10 `NtWaitForMultipleObjects`: `0xFF 0x48` precedes arg 2) |
 | complex | dt N. N = 0: p_string name (forward reference). N = 0x7FFE: de N follows, and a de N of 0 is an empty struct or enum, not a reference ([sdk typeinf.hpp] BT_COMPLEX comment; V:default.exe 537 types such as `cR310::FLAG` = `2D FF FF 40 83`, an enum with no members and bte 0x83, and `0D FF FF 40 F1 80 01`, an empty struct with SDACL 0x80). struct/union: pack = N & 7, members = N >> 3, [SDACL attributes], members x (type [value repr if udt bit 0x200] [SDACL] [ext offset if udt bit 0x400]) [ext total size if 0x400]. enum: N members, [TAH], bte byte, deltas. typedef: p_string name, or `#` + de ordinal |
 | bitfield | dt (width << 1 \| unsigned), [TAH] |
 
 TAH attribute blocks start with 0xFE. Function argument attributes start with
 0xFF. The pattern decodes only the first byte; the full decoder is in [rs]
 `src/til/*.rs`.
+
+#### Argument locations
+
+Functions with a special calling convention (cm 0x90 usercall with ellipsis, 0xE0 userpurge,
+0xF0 usercall) store an argument location (`argloc_t`, [sdk typeinf.hpp]) after the return type
+(unless void) and after each argument type. Register numbers index the processor's register names
+(`ph.reg_names`, below). Forms (V:np_u-loc against IDA's `func_type_data_t`, V:p5r-main):
+
+| Bytes | Location |
+|---|---|
+| 0x01 to 0x7F | register b - 1 |
+| 0x80 | stack. The offset is not stored: IDA reads 0 when the function has FTI_EXPLOCS (0x200) and otherwise computes it from the preceding stack arguments (32 for the first one in an x64 usercall) |
+| 0x81 to 0xFE, c | register pair: low (b & 0x7F) - 1, high c - 1 |
+| 0xFF 0x21, de, de | stack offset, low then high 32 bits (signed) |
+| 0xFF 0x23, dt reg, dt offset | register, value at byte offset in it |
+| 0xFF 0x24, dt low, dt high | register pair |
+| 0xFF 0x25, dt reg, de, de | register relative: [reg + offset], offset low then high 32 bits |
+| 0xFF 0x26, de, de | static address, low then high 32 bits |
+| 0xFF, dt 0x80 + n, n parts | scattered: each part is a location (any form), dt byte offset in the value, de size |
+
+The byte after 0xFF is 0x20 + the ALOC_* kind ([sdk typeinf.hpp] ALOC_STACK 1, ALOC_REG1 3,
+ALOC_REG2 4, ALOC_RREL 5, ALOC_STATIC 6); bit 5 is set in every sample and its meaning is unknown.
+[rs] `til/function.rs` reads a dt there with the kind in the low 4 bits and the part count in
+bits 5-7; the samples contradict that. IDA uses the long form for registers above 0x7E, register
+offsets, pairs with a register above 0x7E (pair 3, 200 is long though 201 fits a byte) and every
+stack offset but an implicit one. No sample has ALOC_NONE or a custom kind in this position. Examples:
+p5r-main `btl_10000` `0C F0 05 FF 23 82 01 01 03 0A 11 FF 23 82 01 01 05 FF 23 8A 01 01` is
+`__int64 __usercall btl_10000@<X0>(_BYTE *a1@<X0>, __int64 a2@<X8>)`; np_u-loc `FF 83 01 01 01 48
+80 09 48` is `@<0:rax, 8:^0.8>`.
+
+A struct, union or enum reference followed by a location takes no SDACL block: the location `C1 42`
+(pair xmm0, xmm1) after `0D 01 03 23 42` is not read as SDACL 0xC1 (V:np_u-loc
+`__scrt_acquire_startup_lock`).
+
+IDA prints locations after the name as `@<...>` (I:np_u-loc, p5r-main): a register by its name for
+the value size; a register with an offset as the full register name, `^offset.size` (`rax^2.4`,
+`X3^2.8`); a pair as `high:low` with half the size each (`rdx:rax`, `X1:X0`, `W2:W1`); stack as
+`^offset.size` in decimal (`^1024.4`), only with FTI_EXPLOCS; register relative as `[rsp+8]` with a
+hex offset (`[rbp+AB]`, `[R200-12345678]`); static as `@` and hex (`@ABCDEF`); scattered as
+`offset:location` parts joined by `, ` (`0:ecx, 4:^8.4`). Register numbers without a name print as
+`R` + decimal.
+
+Register names (IDAPython `ph_get_regnames`, I:np_u-loc, p5r-main) and the size rules IDA applies
+when printing:
+
+| Processor | Names | Sized names |
+|---|---|---|
+| metapc | 0-15 ax cx dx bx sp bp si di r8-r15; 16-27 al cl dl bl ah ch dh bh spl bpl sil dil; 28 ip; 29-34 es cs ss ds fs gs; 35-44 flags; 45-52 st0-st7; 56-63 mm0-mm7; 64-79 xmm0-xmm15; 80 mxcsr; 81-96 ymm0-ymm15; 97-100 bnd0-3; 101-116 xmm16-31; 117-132 ymm16-31; 133-164 zmm0-31; 165-172 k0-k7 | regs 0-15 by size: 1 al/spl/r8b, 2 ax/r8w, 4 eax/r8d, 8 rax/r8; others unchanged |
+| ARM | 0-15 R0-R12 SP LR PC; ...; 47-62 Q0-Q15; 63-94 D0-D31; 95-126 S0-S31; 129-159 X0-X30; 160 XZR; 161 SP; 162 PC; 163-194 V0-V31 | X regs: W for sizes up to 4 (WZR); V regs: 1 B, 2 H, 4 S, 8 D, 16 Q; with an offset X or Q |
 
 #### Attribute blocks
 

@@ -6,6 +6,9 @@ namespace IdbParser.Til;
 /// <summary>Prints decoded types as one-line C declarations, close to IDA's own output.</summary>
 public sealed class TypePrinter(TilFile til)
 {
+    /// <summary>Register names for usercall argument locations (@&lt;...&gt;); null prints no locations.</summary>
+    public RegisterNames? Registers { get; init; }
+
     /// <summary>
     /// "type name;" with structs, unions and enums written out in full. A reference at the top level
     /// prints as its name, or as the referenced definition when <paramref name="expandReference"/> is set.
@@ -136,6 +139,8 @@ public sealed class TypePrinter(TilFile til)
     private void AppendArg(StringBuilder sb, FunctionArg arg)
     {
         string name = arg.Name ?? "";
+        if ((arg.Flags & FunctionArg.HiddenFlag) != 0)
+            name = name.Length > 0 ? "__hidden " + name : "__hidden";
         if (arg.Type is PointerType pointer && (arg.Flags & FunctionArg.ArrayFlag) != 0)
         {
             if (pointer.OriginalTypedef is { } typedefName)
@@ -164,6 +169,8 @@ public sealed class TypePrinter(TilFile til)
             head.Append("__pure ");
         string inner = declarator.StartsWith('*') ? "(" + head + declarator + ")" : head + declarator;
         inner = inner.TrimEnd();
+        bool explicitStack = (function.Attributes & FunctionAttributes.ExplicitLocations) != 0;
+        inner += FormatLocation(function.ReturnLocation, function.ReturnType, explicitStack);
 
         var args = new StringBuilder("(");
         for (int i = 0; i < function.Args.Length; i++)
@@ -171,6 +178,7 @@ public sealed class TypePrinter(TilFile til)
             if (i > 0)
                 args.Append(", ");
             AppendArg(args, function.Args[i]);
+            args.Append(FormatLocation(function.Args[i].Location, function.Args[i].Type, explicitStack));
         }
         if (function.HasEllipsis)
             args.Append(function.Args.Length > 0 ? ", ..." : "...");
@@ -178,6 +186,17 @@ public sealed class TypePrinter(TilFile til)
             args.Append("void");
         args.Append(')');
         AppendType(sb, function.ReturnType, inner + args, definition);
+    }
+
+    // IDA leaves out stack locations unless the function has FTI_EXPLOCS.
+    private string FormatLocation(ArgLocation? location, TilType type, bool explicitStack)
+    {
+        if (Registers is null || location is not { } loc || loc.Kind == ArgLocationKind.None || type is BasicType { Kind: TypeKind.Void })
+            return "";
+        if (loc.Kind == ArgLocationKind.Stack && !explicitStack)
+            return "";
+        long size = TypeLayout.GetSize(til, type);
+        return "@<" + Registers.FormatLocation(loc, size > 0 ? (int)size : 0) + ">";
     }
 
     private string GetAlignAttribute(int alignment) =>
