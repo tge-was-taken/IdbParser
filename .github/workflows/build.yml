@@ -25,7 +25,7 @@ jobs:
           - os: windows-latest
             rid: win-x64
           # macOS jobs have not been checked by hand.
-          - os: macos-latest
+          - os: macos-15
             rid: osx-arm64
           - os: macos-15-intel
             rid: osx-x64
