@@ -65,7 +65,7 @@ public static class IdbWriter
                 Run(input, output, options, progress, cancellationToken);
                 RandomAccess.FlushToDisk(handle);
             }
-            File.Move(temp, fullPath, overwrite: true);
+            FileReplace.Move(temp, fullPath);
         }
         catch
         {
@@ -89,7 +89,7 @@ public static class IdbWriter
                 await RunAsync(input, output, options, progress, cancellationToken).ConfigureAwait(false);
                 RandomAccess.FlushToDisk(handle);
             }
-            File.Move(temp, fullPath, overwrite: true);
+            FileReplace.Move(temp, fullPath);
         }
         catch
         {

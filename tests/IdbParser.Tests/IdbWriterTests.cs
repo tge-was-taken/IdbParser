@@ -82,9 +82,8 @@ public class IdbWriterTests
             File.CreateSymbolicLink(symlink, input);
             await Assert.That(() => IdbWriter.Write(idb, symlink)).Throws<IOException>();
             string hardLink = Path.Combine(folder.Path, "hard.i64");
-            if (OperatingSystem.IsLinux() && Process.Start("ln", [input, hardLink]) is { } ln)
+            if (CreateHardLink(hardLink, input))
             {
-                ln.WaitForExit();
                 await Assert.That(File.Exists(hardLink)).IsTrue();
                 await Assert.That(() => IdbWriter.Write(idb, hardLink)).Throws<IOException>();
             }
@@ -93,6 +92,21 @@ public class IdbWriterTests
         }
         await Assert.That(File.ReadAllBytes(input).AsSpan().SequenceEqual(before)).IsTrue();
         await Assert.That(Directory.EnumerateFiles(folder.Path, "*.tmp-*").Any()).IsFalse();
+    }
+
+    [Test]
+    public async Task ReplacesAnOutputThatIsOpen()
+    {
+        using var folder = new TempFolder();
+        string output = Path.Combine(folder.Path, "out.i64");
+        using var idb = IdbFile.Open(Samples.Get(Samples.CtData));
+        IdbWriter.Write(idb, output);
+        using var previous = IdbFile.Open(output);
+        long records = previous.Id0.RecordCount;
+        IdbWriter.Write(idb, output);
+        await Assert.That(previous.Id0.ComputeStats().Records).IsEqualTo(records);
+        await Assert.That(CompareFiles(idb.Path, output)).IsNull();
+        await Assert.That(Directory.EnumerateFiles(folder.Path).Count()).IsEqualTo(1);
     }
 
     [Test]
@@ -214,6 +228,20 @@ public class IdbWriterTests
             position += n;
         }
         return null;
+    }
+
+    private static bool CreateHardLink(string link, string target)
+    {
+        var start = OperatingSystem.IsWindows()
+            ? new ProcessStartInfo("cmd.exe", ["/c", "mklink", "/H", link, target])
+            : new ProcessStartInfo("ln", [target, link]);
+        start.RedirectStandardOutput = true;
+        using var process = Process.Start(start);
+        if (process is null)
+            return false;
+        process.StandardOutput.ReadToEnd();
+        process.WaitForExit();
+        return process.ExitCode == 0;
     }
 
     private sealed class TempFile : IDisposable
