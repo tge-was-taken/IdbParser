@@ -123,9 +123,30 @@ public sealed partial class FunctionTable
 
     /// <summary>
     /// Tail chunks of the function at <paramref name="start"/>, including tails it shares with
-    /// other functions. Scans all chunks.
+    /// other functions, read from the function's own tail list (S 0x7000 blob of its address node).
     /// </summary>
     public List<FunctionChunk> GetTails(ulong start)
+    {
+        var tails = new List<FunctionChunk>();
+        if (funcs.IsDefault)
+            return tails;
+        var blob = store.GetNode(start + netDelta).GetBlob(ReferersIndex, NetnodeTag.Sup);
+        var reader = new PackedReader(blob);
+        int word = store.WordSize;
+        ulong previous = 0;
+        while (!reader.IsAtEnd)
+        {
+            ulong tailStart = previous + reader.ReadEa(word);
+            ulong size = reader.ReadEa(word);
+            previous = tailStart + size;
+            if (funcs.TryGetSupval(tailStart, out var value) && TryParse(value, word, out var chunk) && chunk.IsTail)
+                tails.Add(chunk);
+        }
+        return tails;
+    }
+
+    /// <summary>Same result as <see cref="GetTails"/> by scanning every chunk; slow, for validation.</summary>
+    public List<FunctionChunk> ScanTails(ulong start)
     {
         var tails = new List<FunctionChunk>();
         foreach (var chunk in EnumerateChunks())
