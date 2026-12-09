@@ -179,6 +179,29 @@ Pack writes v910 (default) or v6; an output ending in `.idb` gets the 32-bit `ID
 The parts do not hold the header's description, snapshot list or opaque value, so a packed
 file has none, like IDA's. Unpack refuses a database with unsaved edits; write it first.
 
+## Damaged databases
+
+`IdbSalvage` reads a database that `IdbFile.Open` refuses: it reads the container leniently,
+reads every ID0 page on its own (ignoring the tree links), rebuilds the B-tree from the records
+found, and checks ID1, NAM, ID2 and TIL against what ID0 says. `Open` gives the recovered records
+as an `IdbFile` plus a `SalvageReport` (faults, section outcomes, table counts); `Repair` writes
+the recovered database in the input's format ([spec](spec/README.md#damaged-databases-itiny-fixtures)).
+
+```csharp
+using (var salvage = IdbSalvage.Open("broken.i64"))
+    Console.Write(salvage.Report.Format());
+var report = IdbSalvage.Repair("broken.i64", "fixed.i64");
+```
+
+```
+idbdump --salvage broken.i64 [--repair fixed.i64] [--salvage-report report.txt]
+```
+
+The command exits 1 when it finds faults. IDA 9.3 opens the repaired output of 85 of the 92
+damaged test fixtures (`tests/IdbParser.Tests/CorruptFixtures.cs`); the other 7 lost the Root
+Node record with the ID0 header or pages, and nothing rebuilds it. B-tree 1.5 databases and inputs
+over 2 GB are not salvaged.
+
 ## Releases
 
 Pushing a `v*` tag runs the `publish` job in `.github/workflows/build.yml`: it packs with the
@@ -199,6 +222,8 @@ version from the tag and pushes the package and symbols to nuget.org with truste
   every section and record to JSON in constant memory ([spec/json.md](spec/json.md)).
 - Added `IdbFile.UnpackTo`, `IdbFile.Pack` (and async variants, `IdbPackOptions`) and
   `idbdump --unpack DIR`, `idbdump --pack DIR -o OUT` for IDA's unpacked part files.
+- Added `IdbSalvage.Open` and `IdbSalvage.Repair` for damaged databases, and
+  `idbdump --salvage FILE [--repair OUT]`.
 
 ## License
 
