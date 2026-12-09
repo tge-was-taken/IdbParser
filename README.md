@@ -156,6 +156,29 @@ environment variables or in an untracked `Directory.Build.props.user` next to `I
 
 The Python tests and `tests/native/run.sh` read the same settings.
 
+## Part files
+
+IDA keeps an open database as one file per section next to it (`name.id0`, `.id1`, `.nam`,
+`.til`, `.id2`), and leaves them there when closed without packing. `UnpackTo` writes those
+files from a database; `Pack` builds a database from them. The bytes match IDA's: a part file
+is the decoded section, and a v910 pack equals IDA's `idat -P` output for the same parts
+([spec](spec/README.md#part-files-unpacked-database)).
+
+```csharp
+using (var idb = IdbFile.Open("notepad.exe.i64"))
+    idb.UnpackTo("parts");                              // parts/notepad.exe.id0 ...
+IdbFile.Pack("parts", "notepad.exe.i64", new IdbPackOptions { Compression = SectionCompression.Zstd });
+```
+
+```
+idbdump notepad.exe.i64 --unpack parts
+idbdump --pack parts -o notepad.exe.i64 [--header-version 6|910] [--compress none|zlib|zstd]
+```
+
+Pack writes v910 (default) or v6; an output ending in `.idb` gets the 32-bit `IDA1` marker.
+The parts do not hold the header's description, snapshot list or opaque value, so a packed
+file has none, like IDA's. Unpack refuses a database with unsaved edits; write it first.
+
 ## Releases
 
 Pushing a `v*` tag runs the `publish` job in `.github/workflows/build.yml`: it packs with the
@@ -174,6 +197,8 @@ version from the tag and pushes the package and symbols to nuget.org with truste
   `Registers`, `TryGetSwitchInfo` and `SwitchInfo`, with matching idbdump options, C functions and Python methods.
 - Added a JSON fallback dump: `IdbJsonDump.Write`/`WriteAsync` and `idbdump --json`, streaming
   every section and record to JSON in constant memory ([spec/json.md](spec/json.md)).
+- Added `IdbFile.UnpackTo`, `IdbFile.Pack` (and async variants, `IdbPackOptions`) and
+  `idbdump --unpack DIR`, `idbdump --pack DIR -o OUT` for IDA's unpacked part files.
 
 ## License
 

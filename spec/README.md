@@ -206,6 +206,21 @@ section even when later slots are empty (V:kernel32-v6.6-migr-v9.1, no id2).
 | id2 | `IDAS\x1D\xA5\x55\x55\x00` | [py] [rs], V:all |
 | seg | unknown, absent in every sample | V:all |
 
+### Part files (unpacked database)
+
+While a database is open, and after IDA closes it without packing (`idat -P-`),
+the sections live in separate files next to it. "I:" facts here come from
+`idat -A -P-` and `idat -A -P`/`-P+` runs on copies of the samples.
+
+| Fact | Src |
+|---|---|
+| One file per present section, named after the database: `.id0`, `.id1`, `.nam`, `.seg`, `.til`, `.id2`; absent sections get no file | I:default.exe, np_u, np_z, Devil4 |
+| A part file holds the decoded section bytes and nothing else: the same bytes as the section in a v6 file or the slot of the v910 stream, uncompressed whatever the container used. The `VA*` header of id1 and nam is part of the section | I:np_u, np_z (all 5 parts at open), Devil4 (all 5, ID0 copied before IDA upgrades it), default.exe (id1, id2, nam, til); V:Devil4 unpacked files from IDA 7.7 equal its sections |
+| ID0 file byte 0x12 (before the `B-tree v2` magic) is 1 while IDA has the database open and 0 in a packed section or after close | I:np_u |
+| On close with `-P-`, IDA 9.3 deletes the v910 `.i64` and leaves only the part files | I:np_u |
+| IDA packs part files with no `.i64` present: header 0x16 = 2, opaque value zero, empty description, no snapshots; the stream is the parts back to back plus the CRC32. Packing np_u's parts gives np_u back except those two fields. Header fields of the original (description, snapshots, opaque value, 0x16) are not kept in the parts | I:np_u (`-P` and `-P+`) |
+| 2 at 0x16 also appears in 5 v6 samples, so those were probably packed from part files too (an inference) | V:madame, gcc and others in the v6 table |
+
 ## ID0: B-tree
 
 ### Header (page 0)
