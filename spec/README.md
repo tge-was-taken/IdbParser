@@ -1022,7 +1022,11 @@ next item there; the 0x920-byte head at 0x1400366E0 ends at 0x140037000, the
 address of the entry after it.
 
 Every sample section parses to exactly its stored size, terminator included
-(V:all 54, SectionLayoutTests). Purpose of the two range lists is unknown.
+(V:all 54, SectionLayoutTests). Range list 1 is the segment space outside the
+ID1 ranges: on I:tiny-u it holds 0x4041-0x4049 and 0x4050-0x4078, the parts of
+`.bss`, `.prgend` and `extern` that ID1 does not cover, and list 2 is empty. With
+list 1 dropped, IDA 9.3 logs "DATABASE IS CORRUPTED: missed ranges 4041..4049,
+4050..4078, fixing them" (I:uc-id2-range-garbage). Purpose of list 2 is unknown.
 
 ## TIL
 
@@ -1376,6 +1380,36 @@ these: delete while another type, symbol, alias or address type (supvals
 ordinal, or any tid of it has an xref; rename while it is referenced by name;
 replace with a new size while its tid has xrefs; alias when items use the
 source. Enum aliases were not observed and are refused.
+
+## Damaged databases (I:tiny fixtures)
+
+The fixtures are `tests/fixtures/corrupt/tiny-{u,z,v6,v6z}.i64` (v910 uncompressed and zstd,
+v6 uncompressed and zlib, all from one small ELF) with one damage each, built by
+`tests/IdbParser.Tests/CorruptFixtures.cs`; the name gives base and damage
+(`uc-` is v910 uncompressed with the checksum fixed). IDA 9.3 `idat -A` on a copy:
+
+| Damage | IDA | Src |
+|---|---|---|
+| any byte of the v910 stream changed, checksum not fixed | "CRC32 mismatch. Continue?", `-A` answers no: refused | I:u-bad-crc, z-flip-mid |
+| v6 section CRC | checked for ID0, ID1 and NAM (refused); not for TIL and ID2 | I:v6-bad-crc-id0, v6-bad-crc-til, v6-trunc-id2 |
+| file magic, signature, truncated header | error 4, refused | I:u-bad-magic, u-bad-signature, u-trunc-header |
+| v910 stream offset + 1 | loads | I:u-stream-offset |
+| ID0 tree links, entry counts, records | "bTree error: index file is bad" or "bad B-tree header", refused | I:uc-id0-child-outside, uc-id0-entry-count |
+| B-tree magic or page 0 zeroed | IDA offers to repair a database that was not closed; `-A` declines | I:uc-bad-id0-magic, uc-id0-header-zeroed |
+| ID1 or NAM magic | "File is not a virtual array file?!", refused | I:uc-bad-id1-magic, uc-nam-magic |
+| NAM count too large | "VARRAY CORRUPTED", refused | I:uc-nam-count |
+| NAM page count, unsorted addresses, address with no name | loads, no message | I:uc-nam-page-count, uc-nam-unsorted, uc-x-nam-orphan |
+| ID2 ranges or entries | "CORRUPTED DATABASE (sparse_flags)" or "bad sparse range ... ignored", refused | I:uc-id2-range-garbage, uc-id2-entry-garbage |
+| ID2 range list 1 missing, segments outside ID1 | "DATABASE IS CORRUPTED: missed ranges ..., fixing them", loads | I:u-trunc-til (salvaged without ID2) |
+| ID1 last range past the last segment | "overlapping sparse ranges ... ignored", loads with 374 of 381 heads | I:uc-x-id1-past-max |
+| TIL header or buckets | loads with "file is corrupted" or "not a til file", every local type lost | I:uc-bad-til-magic, uc-til-type-count |
+| damaged type string, macro bucket length | loads, no message | I:uc-til-type-string, uc-til-macro-bucket |
+| function record deleted, ID1 start flag kept | "missing function object at 1000", 17 of 18 functions | I:uc-x-func-no-chunk |
+| `$ segs` V value lost | "can't find range", refused | I:uc-id0-root-zeroed (salvaged) |
+| zlib or zstd stream damaged | error 4 or CRC mismatch | I:z-flip-end, v6z-flip-id0 |
+
+A database IDA can open needs the Root Node record; with it lost (ID0 header or the pages holding it)
+IDA reports "The btree database is empty" or "index file is bad" (I:u-trunc-id0, z-trunc-half).
 
 ## How to use the patterns
 

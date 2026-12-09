@@ -84,10 +84,32 @@ internal static class SectionSalvage
         var flags = new uint[(needed - PageSize) / 4];
         int available = (int)Math.Clamp(data.Length - PageSize, 0, flags.Length * 4L);
         Buffer.BlockCopy(data, PageSize, flags, 0, available);
+        if (TrimPastSegments(list, ref flags, context, report))
+            changed = true;
         if (ClearOrphanFunctionStarts(flags, list, context, report))
             changed = true;
         report.SetOutcome(kind, changed ? SectionOutcome.Repaired : SectionOutcome.Intact);
         return changed ? WriteId1(list, word, flags, out ranges) : KeepId1(data, list, out ranges);
+    }
+
+    // A last range ending past every segment is damaged: its tail of zero flags is cut, which gives
+    // those addresses back to the ID2 ranges.
+    private static bool TrimPastSegments(List<(ulong Start, ulong End)> list, ref uint[] flags, IdbFile context, SalvageReport report)
+    {
+        var segments = GetSegmentRanges(context, report);
+        if (list.Count == 0 || segments.Count == 0 || list[^1].End <= segments[^1].End)
+            return false;
+        var (start, end) = list[^1];
+        long first = flags.Length - (long)(end - start);
+        long keep = flags.Length;
+        while (keep > first + 1 && flags[keep - 1] == 0)
+            keep--;
+        ulong newEnd = start + (ulong)(keep - first);
+        report.Add(SalvageFaultKind.Inconsistent, SectionKind.Id1, Id1RangesOffset + (list.Count - 1) * 2L * context.Header.WordSize,
+            $"range 0x{start:X}-0x{end:X} ends past the last segment (0x{segments[^1].End:X}); cut to 0x{newEnd:X}");
+        list[^1] = (start, newEnd);
+        Array.Resize(ref flags, (int)keep);
+        return true;
     }
 
     // A function start flag with no function record in ID0: IDA drops the function ("missing function object").
@@ -282,58 +304,48 @@ internal static class SectionSalvage
     }
 
     /// <summary>ID2 from the ranges and entries that read in order, inside a range, and not overlapping ID1.</summary>
-    public static byte[]? SalvageId2(byte[]? data, int word, FlagRange[] id1Ranges, SalvageReport report)
+    public static byte[]? SalvageId2(byte[]? data, IdbFile context, FlagRange[] id1Ranges, SalvageReport report)
     {
         const SectionKind kind = SectionKind.Id2;
         if (data is null)
-            return null;
+            return WriteEmptyId2(context, id1Ranges, report);
         int before = report.Faults.Count;
         if (!data.AsSpan().StartsWith((ReadOnlySpan<byte>)[(byte)'I', (byte)'D', (byte)'A', (byte)'S', 0x1D, 0xA5, 0x55, 0x55, 0x00]))
             report.Add(SalvageFaultKind.BadMagic, kind, 0, "bad ID2 magic; read anyway");
-        ulong mask = word == 8 ? ulong.MaxValue : uint.MaxValue;
+        int word = context.Header.WordSize;
         var reader = new PackedReader(data.AsSpan(Math.Min(9, data.Length)));
+        int faultsBefore = report.Faults.Count;
         var first = ReadRanges(ref reader, word, id1Ranges, report, 1);
-        var second = ReadRanges(ref reader, word, id1Ranges, report, 2);
-        var entries = new List<SparseFlags>();
-        ulong address = 0;
-        bool terminated = false;
-        int dropped = 0;
-        while (!reader.IsAtEnd)
+        bool rebuilt = report.Faults.Count > faultsBefore;
+        if (rebuilt)
         {
-            int at = 9 + reader.Position;
-            ulong ea;
-            uint flags;
-            ulong length;
-            try
+            // List 1 is the segment space outside ID1 (spec: ID2 sparse flags); IDA reports gaps as missed ranges.
+            first = GetUncoveredRanges(GetSegmentRanges(context, report), id1Ranges);
+            report.Add(SalvageFaultKind.BadEntry, kind, 9, $"range list 1 rebuilt from the segments: {first.Count} ranges");
+        }
+        var second = ReadRanges(ref reader, word, id1Ranges, report, 2);
+        int entriesAt = 9 + reader.Position;
+        var read = ReadEntries(data, entriesAt, word, first, second);
+        if (rebuilt)
+        {
+            // The range lists were damaged, so the entries may not start where the reader stopped:
+            // take the first start whose entries all read and end at the terminator with no bytes left.
+            for (int at = 9; at < Math.Min(data.Length, entriesAt + 0x100); at++)
             {
-                ea = (address + reader.ReadEa(word)) & mask;
-                if (ea == mask)
+                var candidate = ReadEntries(data, at, word, first, second);
+                if (candidate.EndsAtTerminator && candidate.Entries.Count > read.Entries.Count)
                 {
-                    terminated = true;
+                    read = candidate;
+                    report.Add(SalvageFaultKind.BadEntry, kind, at, $"entries read from 0x{at:X}: {candidate.Entries.Count} entries");
                     break;
                 }
-                flags = reader.ReadDd();
-                length = reader.ReadEa(word);
             }
-            catch (Exception e) when (e is IndexOutOfRangeException or ArgumentOutOfRangeException or InvalidDataException)
-            {
-                report.Add(SalvageFaultKind.Truncated, kind, at, "entry runs past the section end");
-                break;
-            }
-            if (ea <= address && entries.Count > 0)
-            {
-                report.Add(SalvageFaultKind.BadEntry, kind, at, $"entry at 0x{ea:X} out of order; it and later entries dropped");
-                break;
-            }
-            address = ea;
-            bool inRange = IsInside(first, ea) || IsInside(second, ea);
-            if (!inRange || (length > 0 && !ByteFlags.IsHead(flags)))
-            {
-                dropped++;
-                continue;
-            }
-            entries.Add(new SparseFlags(ea, flags, length));
         }
+        foreach (var (at, detail) in read.Errors)
+            report.Add(at < 0 ? SalvageFaultKind.Truncated : SalvageFaultKind.BadEntry, kind, Math.Abs(at), detail);
+        var entries = read.Entries;
+        int dropped = read.Dropped;
+        bool terminated = read.Terminated;
         if (dropped > 0)
             report.Add(SalvageFaultKind.BadEntry, kind, 9, $"{dropped} entries outside the ranges or sized but not an item head; dropped");
         if (!terminated)
@@ -381,6 +393,93 @@ internal static class SectionSalvage
         catch (Exception e) when (e is IndexOutOfRangeException or ArgumentOutOfRangeException or InvalidDataException)
         {
             report.Add(SalvageFaultKind.Truncated, kind, at, $"range list {list} runs past the section end");
+        }
+        return ranges;
+    }
+
+    // Segment space outside ID1 needs an ID2 range, else IDA reports it as missed ranges.
+    private static byte[]? WriteEmptyId2(IdbFile context, FlagRange[] id1Ranges, SalvageReport report)
+    {
+        var ranges = GetUncoveredRanges(GetSegmentRanges(context, report), id1Ranges);
+        if (ranges.Count == 0)
+            return null;
+        var output = new ArrayBufferWriter<byte>();
+        var writer = new Id2Writer(output, context.Header.WordSize, ranges.ToArray(), []);
+        writer.Finish();
+        report.Add(SalvageFaultKind.SectionMissing, SectionKind.Id2, 0, $"ID2 written with {ranges.Count} ranges of the segments outside ID1 and no flags");
+        report.SetOutcome(SectionKind.Id2, SectionOutcome.Rebuilt);
+        return output.WrittenSpan.ToArray();
+    }
+
+    private sealed record Id2Entries(List<SparseFlags> Entries, int Dropped, bool Terminated, bool EndsAtTerminator, List<(int At, string Detail)> Errors);
+
+    /// <summary>Reads ID2 entries from <paramref name="offset"/>; an error with a negative offset is a truncation.</summary>
+    private static Id2Entries ReadEntries(byte[] data, int offset, int word, List<AddressRange> first, List<AddressRange> second)
+    {
+        ulong mask = word == 8 ? ulong.MaxValue : uint.MaxValue;
+        var reader = new PackedReader(data.AsSpan(offset));
+        var entries = new List<SparseFlags>();
+        var errors = new List<(int At, string Detail)>();
+        ulong address = 0;
+        bool terminated = false;
+        int dropped = 0;
+        while (!reader.IsAtEnd)
+        {
+            int at = offset + reader.Position;
+            ulong ea;
+            uint flags;
+            ulong length;
+            try
+            {
+                ea = (address + reader.ReadEa(word)) & mask;
+                if (ea == mask)
+                {
+                    terminated = true;
+                    break;
+                }
+                flags = reader.ReadDd();
+                length = reader.ReadEa(word);
+            }
+            catch (Exception e) when (e is IndexOutOfRangeException or ArgumentOutOfRangeException or InvalidDataException)
+            {
+                errors.Add((-at, "entry runs past the section end"));
+                break;
+            }
+            if (ea <= address && entries.Count > 0)
+            {
+                errors.Add((at, $"entry at 0x{ea:X} out of order; it and later entries dropped"));
+                break;
+            }
+            address = ea;
+            bool inRange = IsInside(first, ea) || IsInside(second, ea);
+            if (!inRange || (length > 0 && !ByteFlags.IsHead(flags)))
+            {
+                dropped++;
+                continue;
+            }
+            entries.Add(new SparseFlags(ea, flags, length));
+        }
+        bool endsAtTerminator = terminated && reader.IsAtEnd && dropped == 0 && errors.Count == 0;
+        return new Id2Entries(entries, dropped, terminated, endsAtTerminator, errors);
+    }
+
+    private static List<AddressRange> GetUncoveredRanges(List<(ulong Start, ulong End)> segments, FlagRange[] id1Ranges)
+    {
+        var ranges = new List<AddressRange>();
+        var covered = id1Ranges.OrderBy(r => r.Start).ToArray();
+        foreach (var (start, end) in segments)
+        {
+            ulong at = start;
+            foreach (var range in covered)
+            {
+                if (range.End <= at || range.Start >= end)
+                    continue;
+                if (range.Start > at)
+                    ranges.Add(new AddressRange(at, range.Start));
+                at = Math.Max(at, range.End);
+            }
+            if (at < end)
+                ranges.Add(new AddressRange(at, end));
         }
         return ranges;
     }

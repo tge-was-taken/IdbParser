@@ -46,7 +46,7 @@ public class SalvageTests
         ["uc-til-type-length"] = (BadEntry, SectionKind.Til),
         ["uc-til-type-string"] = null,
         ["uc-x-func-no-chunk"] = (Inconsistent, SectionKind.Id1),
-        ["uc-x-id1-past-max"] = (BadEntry, SectionKind.Id2),
+        ["uc-x-id1-past-max"] = (Inconsistent, SectionKind.Id1),
         ["uc-x-nam-orphan"] = (BadSectionHeader, SectionKind.Nam),
         ["u-size-id0-large"] = (BadSectionBounds, SectionKind.Id0),
         ["u-size-id0-small"] = (BadSectionBounds, SectionKind.Id0),

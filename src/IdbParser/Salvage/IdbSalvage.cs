@@ -116,13 +116,12 @@ public static class IdbSalvage
             Pack(folder, "context", context, parts, container.Magic, HeaderVersion.V910, SectionCompression.None);
             using (var database = IdbFile.Open(context))
             {
-                int word = database.Header.WordSize;
                 if (!database.Netnodes.TryGetRootNodeId(out _))
                     report.Add(SalvageFaultKind.RecordsLost, SectionKind.Id0, 0, "no Root Node record; database information (processor, address range) lost");
                 parts[(int)SectionKind.Id1] = SectionSalvage.SalvageId1(sections[(int)SectionKind.Id1], database, report, out var ranges);
                 parts[(int)SectionKind.Nam] = SectionSalvage.SalvageNam(sections[(int)SectionKind.Nam], database, report);
                 parts[(int)SectionKind.Til] = SectionSalvage.SalvageTil(sections[(int)SectionKind.Til], report);
-                parts[(int)SectionKind.Id2] = SectionSalvage.SalvageId2(sections[(int)SectionKind.Id2], word, ranges, report);
+                parts[(int)SectionKind.Id2] = SectionSalvage.SalvageId2(sections[(int)SectionKind.Id2], database, ranges, report);
                 parts[(int)SectionKind.Seg] = sections[(int)SectionKind.Seg];
                 if (parts[(int)SectionKind.Seg] is not null)
                     report.SetOutcome(SectionKind.Seg, SectionOutcome.Intact);
