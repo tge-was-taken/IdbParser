@@ -34,7 +34,7 @@ public static class TypeLayout
         switch (type)
         {
             case BasicType basic:
-                return Layout.FromSize(GetBasicSize(til.Header, basic));
+                return Layout.FromSize(GetBasicSize(til, basic));
             case PointerType pointer:
                 return Layout.FromSize(GetPointerSize(til, pointer));
             case ArrayType array:
@@ -70,8 +70,9 @@ public static class TypeLayout
 
     internal static int GetDefaultEnumSize(TilHeader header) => header.SizeEnum != 0 ? header.SizeEnum : 4;
 
-    private static long GetBasicSize(TilHeader header, BasicType basic)
+    private static long GetBasicSize(TilFile til, BasicType basic)
     {
+        var header = til.Header;
         switch (basic.Kind)
         {
             case TypeKind.Void:
@@ -81,7 +82,7 @@ public static class TypeLayout
             case TypeKind.Bool when basic.Size == 0:
                 return header.SizeBool;
             case TypeKind.Float when basic.IsLongDouble:
-                return header.SizeLongDouble != 0 ? header.SizeLongDouble : 8;
+                return til.LongDoubleSize != 0 ? til.LongDoubleSize : 8; // spec TIL "Sizes and compiler"
             case TypeKind.Float when basic.IsSpecialFloat:
                 return header.SizeLongDouble != 0 ? header.SizeLongDouble : 2;
             case TypeKind.Unknown when basic.Size == 0:

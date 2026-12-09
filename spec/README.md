@@ -1267,6 +1267,11 @@ the MIPS host. The host's compiler also picks `__attribute__((aligned(n)))`
 (GNU) or `__declspec(align(n))` (V:3dpinball in both hosts). Local types use
 their own database's cc (V:np_u, Devil4).
 
+When the TIL header has no long double size (0), `long double` takes the size
+from the database's cc: 16 in p5r-main (cc long double 16), where IDA sizes the
+argument of 0x2208138 `__int64 (*)(__int64, __int64, long double)` as 16
+(observed via asm2c's IDA export).
+
 #### Coverage
 
 Every symbol and type entry of the 54 database TILs and the 129 IDA 9.3 stock

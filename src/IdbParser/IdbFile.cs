@@ -347,6 +347,8 @@ public sealed unsafe partial class IdbFile : IDisposable
             {
                 til.PointerSize = size;
                 til.Compiler = cc.Id;
+                if (til.Header.SizeLongDouble == 0 && cc.SizeLongDouble != 0)
+                    til.LongDoubleSize = cc.SizeLongDouble;
             }
             else if (Info.AppBitness is 16 or 32 or 64)
             {

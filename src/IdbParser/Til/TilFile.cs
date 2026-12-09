@@ -18,6 +18,7 @@ public sealed unsafe class TilFile : IDisposable
     private TypeLayout.CachedLayout[]? layouts;
     private int pointerSize;
     private CompilerId compiler;
+    private int longDoubleSize;
     private Dictionary<ulong, int>? byOrdinal;
     private readonly byte* data;
     private readonly int totalLength;
@@ -34,6 +35,7 @@ public sealed unsafe class TilFile : IDisposable
         Header = TilHeader.Read(span);
         PointerSize = Header.PointerSize;
         Compiler = Header.Compiler;
+        LongDoubleSize = Header.SizeLongDouble;
         int pos = Header.Length;
         bool wide = Header.Format >= 0x12;
         bool zip = (Header.Flags & TilFlags.Zip) != 0;
@@ -83,6 +85,21 @@ public sealed unsafe class TilFile : IDisposable
             compiler = value;
             foreach (var baseTil in bases)
                 baseTil.Compiler = value;
+        }
+    }
+
+    /// <summary>
+    /// Size of long double in bytes (0 when unknown), also used by the bases. Starts from the header;
+    /// like <see cref="PointerSize"/>, IDA takes it from the database that loads the TIL.
+    /// </summary>
+    public int LongDoubleSize
+    {
+        get => longDoubleSize;
+        set
+        {
+            longDoubleSize = value;
+            foreach (var baseTil in bases)
+                baseTil.LongDoubleSize = value;
         }
     }
 
@@ -146,6 +163,8 @@ public sealed unsafe class TilFile : IDisposable
             var baseTil = Open(path);
             baseTil.PointerSize = PointerSize;
             baseTil.Compiler = Compiler;
+            if (LongDoubleSize != 0)
+                baseTil.LongDoubleSize = LongDoubleSize;
             missing.AddRange(baseTil.LoadBases(folders));
             bases.Add(baseTil);
         }
@@ -168,6 +187,8 @@ public sealed unsafe class TilFile : IDisposable
                 opened.Add(baseTil);
                 baseTil.PointerSize = til.PointerSize;
                 baseTil.Compiler = til.Compiler;
+                if (til.LongDoubleSize != 0)
+                    baseTil.LongDoubleSize = til.LongDoubleSize;
                 if (baseTil.LoadBases(folders) is [var missing, ..])
                     throw new FileNotFoundException($"base TIL {missing} not found in {string.Join(", ", folders)}");
             }

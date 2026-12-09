@@ -138,6 +138,20 @@ public class AddressInfoTests
     }
 
     [Test]
+    public async Task P5rLongDoubleTakesCompilerSize()
+    {
+        string p5rMain = Samples.P5rMain;
+        if (!File.Exists(p5rMain))
+            Skip.Test($"{p5rMain} not found");
+        using var idb = IdbFile.Open(p5rMain);
+        var til = idb.LocalTypes!;
+        await Assert.That(til.Header.SizeLongDouble).IsEqualTo(0);
+        await Assert.That(idb.Info.Compiler!.Value.SizeLongDouble).IsEqualTo((byte)16);
+        var function = (FunctionType)((PointerType)idb.GetAddressType(0x2208138)!).Target;
+        await Assert.That(TypeLayout.GetSize(til, function.Args[2].Type)).IsEqualTo(16);
+    }
+
+    [Test]
     public async Task P5rSwitchesMatch()
     {
         string p5rMain = Samples.P5rMain;
