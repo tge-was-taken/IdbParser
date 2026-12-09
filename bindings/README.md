@@ -50,6 +50,6 @@ and the macOS install name (`@rpath/libidbparser.dylib`) match it.
 
 Native AOT does not cross-compile between operating systems: `idbparser.dll` is published on
 Windows (MSVC linker) and `libidbparser.dylib` on macOS (Xcode command line tools). Each platform
-needs its own wheel, built on that platform; `.github/workflows/ci.yml` does this on Linux, Windows
+needs its own wheel, built on that platform; `.github/workflows/build.yml` does this on Linux, Windows
 and macOS runners. Within one OS, architectures can be cross-compiled given the target sysroot or
 toolchain. macOS builds are untested.

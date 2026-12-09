@@ -23,7 +23,7 @@ in [spec/README.md](spec/README.md) cites its source.
 - Linux x64: tested (.NET suite, C smoke test, Python wheel `manylinux_2_34`).
 - Windows x64: tested (.NET suite, Native AOT `idbdump.exe` and `idbparser.dll`, C smoke test with
   MSVC, Python wheel `win_amd64`, IDA 9.3 loading files the Windows build wrote).
-- macOS (arm64, x64): untested. The code paths are written for it and `.github/workflows/ci.yml`
+- macOS (arm64, x64): untested. The code paths are written for it and `.github/workflows/build.yml`
   builds and tests on macOS runners, but no run has been checked.
 
 Mapped pages are released with `madvise` on Linux and macOS and `VirtualUnlock` on Windows. On
@@ -108,6 +108,34 @@ walks in 2.8 s in 63 MiB.
 - `src/IdbParser.Native`, `include/idbparser.h`: C API (Native AOT shared library).
 - `bindings/python`: Python package over the C API. See [bindings/README.md](bindings/README.md).
 - `tests/`, `benchmarks/`.
+
+## Tests
+
+`dotnet test --project tests/IdbParser.Tests` runs without sample databases; tests that need one
+skip. No samples are in the repository. To run them, point these at local folders, either as
+environment variables or in an untracked `Directory.Build.props.user` next to `IdbParser.slnx`:
+
+| Variable | MSBuild property | Contents |
+| --- | --- | --- |
+| `IDBPARSER_SAMPLES` | `IdbParserSamples` | sample `.idb`, `.i64` and `.til` files |
+| `IDBPARSER_WORK` | `IdbParserWork` | `groundtruth/` and `refs/` (default: parent of the samples folder) |
+| `IDBPARSER_IDA_TIL` | `IdbParserIdaTil` | the `til` folder of an IDA 9.3 install |
+| `IDBPARSER_P5R_MAIN` | `IdbParserP5rMain` | the p5r-main database |
+
+```xml
+<Project>
+  <PropertyGroup>
+    <IdbParserSamples>/path/to/samples</IdbParserSamples>
+  </PropertyGroup>
+</Project>
+```
+
+The Python tests and `tests/native/run.sh` read the same settings.
+
+## Releases
+
+Pushing a `v*` tag runs the `publish` job in `.github/workflows/build.yml`: it packs with the
+version from the tag and pushes the package and symbols to nuget.org with trusted publishing.
 
 ## Changelog
 
