@@ -78,6 +78,8 @@ in about 75 MiB. Small databases (notepad, 78k records) take 2-18 ms per command
 - `spec/`: format description and ImHex patterns.
 - `samples/Examples`: the usage examples.
 - `tools/idbdump`: command line dump tool.
+- `src/IdbParser.Native`, `include/idbparser.h`: C API (Native AOT shared library).
+- `bindings/python`: Python package over the C API. See [bindings/README.md](bindings/README.md).
 - `tests/`, `benchmarks/`.
 
 ## License
