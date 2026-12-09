@@ -3,6 +3,7 @@
 # the input as the reference; others write it with idbdump, export a copy in idat, diff vs orig.
 # With "--edit FILE" among the options the reference is IDA's export after applying the same
 # edits itself (ida-edit.sh), and the result also names the files that differ from orig.
+# A variant starting with "repair" runs idbdump --salvage --repair on the (damaged) input instead.
 # IDBDUMP may be a Windows idbdump.exe; its paths are then passed as Windows paths. Results go to
 # IDBPARSER_VALIDATE (default $IDBPARSER_WORK/ida-validate).
 set -eu
@@ -35,8 +36,12 @@ elif [ ! -f "$dir/db.$ext" ] || [ "${KEEP_DB:-0}" = 0 ]; then
         *.exe) input=$(wslpath -w "$db") output=$(wslpath -w "$dir/db.$ext") ;;
         *) input=$db output=$dir/db.$ext ;;
     esac
-    DOTNET_ROOT=${DOTNET_ROOT:-$HOME/.dotnet} "$idbdump" "$input" --write "$output" "$@" \
-        > "$dir/write.txt" 2>&1 || { cat "$dir/write.txt"; exit 2; }
+    case $variant in
+        repair*) DOTNET_ROOT=${DOTNET_ROOT:-$HOME/.dotnet} "$idbdump" --salvage "$input" --repair "$output" \
+            > "$dir/write.txt" 2>&1 || [ $? = 1 ] || { cat "$dir/write.txt"; exit 2; } ;;
+        *) DOTNET_ROOT=${DOTNET_ROOT:-$HOME/.dotnet} "$idbdump" "$input" --write "$output" "$@" \
+            > "$dir/write.txt" 2>&1 || { cat "$dir/write.txt"; exit 2; } ;;
+    esac
 fi
 cp "$dir/db.$ext" "$wintemp/db.$ext"
 
