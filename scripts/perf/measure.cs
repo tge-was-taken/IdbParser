@@ -1,5 +1,6 @@
 #:property AllowUnsafeBlocks=true
-// Runs a command N times and prints wall time, CPU time and peak RSS (wait4 rusage) per run.
+// Runs a command N times and prints wall time, CPU time and peak RSS (wait4 rusage; peak working set
+// on Windows) per run.
 // usage: dotnet run measure.cs -- [-n RUNS] [--quiet] command [args...]
 // Publish it (dotnet publish measure.cs) before measuring: posix_spawn shares the parent's memory until
 // exec, so the parent's peak RSS is a floor for the child's (about 4 MiB for the AOT build).
@@ -41,6 +42,34 @@ internal readonly record struct Run(int Exit, double WallMs, double UserMs, doub
 
 internal static unsafe partial class Spawn
 {
+    // PROCESS_MEMORY_COUNTERS: cb, PageFaultCount, then PeakWorkingSetSize and 7 more sizes.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MemoryCounters
+    {
+        public uint Size, PageFaultCount;
+        public nuint PeakWorkingSetSize;
+        public fixed ulong Rest[7];
+    }
+
+    [LibraryImport("kernel32", EntryPoint = "K32GetProcessMemoryInfo", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetProcessMemoryInfo(nint process, out MemoryCounters counters, uint size);
+
+    private static Run ExecuteWindows(string[] command, bool quiet)
+    {
+        var start = new ProcessStartInfo(command[0], command[1..]) { RedirectStandardOutput = quiet };
+        var clock = Stopwatch.StartNew();
+        using var process = Process.Start(start) ?? throw new InvalidOperationException($"cannot start {command[0]}");
+        if (quiet)
+            process.StandardOutput.BaseStream.CopyTo(Stream.Null);
+        process.WaitForExit();
+        double wall = clock.Elapsed.TotalMilliseconds;
+        if (!GetProcessMemoryInfo(process.Handle, out var counters, (uint)sizeof(MemoryCounters)))
+            throw new InvalidOperationException($"{nameof(GetProcessMemoryInfo)} failed: {Marshal.GetLastPInvokeError()}");
+        return new Run(process.ExitCode, wall, process.UserProcessorTime.TotalMilliseconds, process.PrivilegedProcessorTime.TotalMilliseconds,
+            (long)counters.PeakWorkingSetSize / 1024);
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     private struct RUsage
     {
@@ -66,6 +95,8 @@ internal static unsafe partial class Spawn
 
     public static Run Execute(string[] command, bool quiet)
     {
+        if (OperatingSystem.IsWindows())
+            return ExecuteWindows(command, quiet);
         var argv = new byte*[command.Length + 1];
         for (int i = 0; i < command.Length; i++)
             argv[i] = (byte*)Marshal.StringToCoTaskMemUTF8(command[i]);

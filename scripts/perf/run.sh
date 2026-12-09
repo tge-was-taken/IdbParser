@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Publishes idbdump (Native AOT, symbols kept) and measure.cs, then times idbdump commands on samples.
 # usage: scripts/perf/run.sh [-n RUNS] sample.idb...
+# Runs on Linux and in Git Bash on Windows (set DOTNET_ROOT there).
 set -euo pipefail
 export DOTNET_ROOT="${DOTNET_ROOT:-$HOME/.dotnet}"
 dotnet="$DOTNET_ROOT/dotnet"
@@ -11,8 +12,10 @@ if [[ "${1:-}" == "-n" ]]; then runs="$2"; shift 2; fi
 
 "$dotnet" publish "$repo/tools/idbdump" -c Release -p:StripSymbols=false -o "$out/idbdump" >/dev/null
 "$dotnet" publish "$repo/scripts/perf/measure.cs" -o "$out/measure" >/dev/null
-idbdump="$out/idbdump/idbdump"
-measure="$out/measure/measure"
+exe=""
+[[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* ]] && exe=".exe"
+idbdump="$out/idbdump/idbdump$exe"
+measure="$out/measure/measure$exe"
 
 for sample in "$@"; do
     ext="${sample##*.}"
