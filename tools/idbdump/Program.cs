@@ -36,11 +36,16 @@ internal enum DumpCommand : byte
     Checksums,
     Write,
     Json,
+    Unpack,
+    Pack,
 }
 
 internal sealed record DumpOptions(string Path, DumpCommand Command, string? Argument, long Limit, string? TempDirectory, string? TilDirectory)
 {
     public IdbWriteOptions Write { get; init; } = new();
+
+    /// <summary>Options for --pack; compression comes from --compress.</summary>
+    public IdbPackOptions Pack { get; init; } = new();
 
     public bool ShowProgress { get; init; }
 
@@ -81,6 +86,7 @@ internal static class DumpTool
 {
     private const string Usage = """
         usage: idbdump <file> [command] [--limit N] [--temp DIR] [--til-dir DIR]
+               idbdump --pack <folder> -o OUT [--header-version 6|910] [--compress KIND]
         <file> is a database or a .til file (only the type commands apply to .til files).
           (none)            header, sections, B-tree header and page stats
           --walk            walk every record forward: count, key order, time
@@ -112,11 +118,16 @@ internal static class DumpTool
           --reencode        with --write: encode every section from the decoded tables
           --rebuild-id0     with --write: write ID0 as a new packed B-tree
           --compress KIND   with --write: none, zlib (v6) or zstd (v910); default keeps the input's
+                            with --pack: same kinds, default none
+          --unpack DIR      write each section to DIR as IDA's part files (name.id0, .id1, .nam, .til, .id2)
+          --pack DIR        pack the part files in DIR (named like OUT, or the only set) into OUT;
+                            OUT ending in .idb gets the IDA1 word size marker, else IDA2
+          --header-version V  with --pack: 910 (default) or 6
           --edit FILE       apply an edit script first (see scripts/groundtruth/edits.py)
           --release-mib N   drop mapped pages from RSS after N MiB read (default 64, 0 never)
           --progress        print progress of decompression, writes, checksums and page walks to stderr
           --json            dump every section and record as JSON to stdout (or -o FILE)
-          -o FILE           with --json: write to FILE instead of stdout
+          -o FILE           with --json: write to FILE instead of stdout; with --pack: the output database
           --json-pretty     with --json: indent the output
           --json-sections L with --json: comma list of header,sections,id0,netnodes,id1,id2,nam,til,seg,database
           --json-raw FMT    with --json: hex (default), base64 or none for stored bytes
@@ -146,6 +157,15 @@ internal static class DumpTool
         using var output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false), 1 << 16) { AutoFlush = false };
         try
         {
+            if (options.Command == DumpCommand.Pack)
+            {
+                if (options.JsonOutput is not string packed)
+                    throw new ArgumentException("--pack needs -o OUT");
+                var pack = options.Pack with { Compression = options.Write.Compression ?? SectionCompression.None };
+                await IdbFile.PackAsync(options.Path, packed, pack, progress, options.Cancel).ConfigureAwait(false);
+                output.WriteLine($"wrote {packed} ({new FileInfo(packed).Length} bytes)");
+                return 0;
+            }
             if (IsTilFile(options.Path))
             {
                 if (options.Command is not (DumpCommand.Types or DumpCommand.Declarations or DumpCommand.Symbols or DumpCommand.Macros))
@@ -186,6 +206,10 @@ internal static class DumpTool
                 case DumpCommand.Write:
                     await IdbWriter.WriteAsync(idb, options.Argument!, options.Write, progress, options.Cancel).ConfigureAwait(false);
                     output.WriteLine($"wrote {options.Argument} ({new FileInfo(options.Argument!).Length} bytes)");
+                    break;
+                case DumpCommand.Unpack:
+                    foreach (string part in await idb.UnpackToAsync(options.Argument!, progress, options.Cancel).ConfigureAwait(false))
+                        output.WriteLine($"wrote {part} ({new FileInfo(part).Length} bytes)");
                     break;
                 case DumpCommand.Checksums:
                     foreach (var r in await idb.VerifyChecksumsAsync(progress, options.Cancel).ConfigureAwait(false))
@@ -239,7 +263,15 @@ internal static class DumpTool
         string? editScript = null;
         string? jsonOutput = null;
         var jsonOptions = IdbParser.Json.JsonDumpOptions.Default;
-        for (int i = 1; i < args.Length; i++)
+        var pack = new IdbPackOptions();
+        int first = 1;
+        if (args[0] == "--pack" && args.Length > 1)
+        {
+            command = DumpCommand.Pack;
+            path = args[1];
+            first = 2;
+        }
+        for (int i = first; i < args.Length; i++)
         {
             switch (args[i])
             {
@@ -347,6 +379,21 @@ internal static class DumpTool
                         },
                     };
                     break;
+                case "--unpack" when i + 1 < args.Length:
+                    command = DumpCommand.Unpack;
+                    argument = args[++i];
+                    break;
+                case "--header-version" when i + 1 < args.Length:
+                    pack = pack with
+                    {
+                        Version = args[++i] switch
+                        {
+                            "6" => HeaderVersion.V6,
+                            "910" => HeaderVersion.V910,
+                            _ => throw new ArgumentException($"unknown header version {args[i]}"),
+                        },
+                    };
+                    break;
                 case "--checksums":
                     command = DumpCommand.Checksums;
                     break;
@@ -393,7 +440,7 @@ internal static class DumpTool
                     return null;
             }
         }
-        return new DumpOptions(path, command, argument, limit, temp, tilFolder) { Write = write, ShowProgress = showProgress, EditScript = editScript, PageReleaseInterval = releaseInterval, JsonOutput = jsonOutput, JsonOptions = jsonOptions };
+        return new DumpOptions(path, command, argument, limit, temp, tilFolder) { Write = write, Pack = pack, ShowProgress = showProgress, EditScript = editScript, PageReleaseInterval = releaseInterval, JsonOutput = jsonOutput, JsonOptions = jsonOptions };
     }
 
     private static IdbParser.Json.JsonDumpSection ParseSections(string list)
