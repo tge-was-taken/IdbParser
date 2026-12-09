@@ -6,3 +6,10 @@ artifacts/
 TestResults/
 __pycache__/
 BenchmarkDotNet.Artifacts/
+bindings/python/src/idbparser/libidbparser.*
+bindings/python/src/idbparser/idbparser.dll
+bindings/python/src/idbparser/idbparser.h
+bindings/python/dist/
+bindings/python/build/
+*.egg-info/
+.pytest_cache/

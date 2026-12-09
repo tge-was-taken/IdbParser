@@ -1,0 +1,46 @@
+# Bindings
+
+`src/IdbParser.Native` builds `libidbparser` (Native AOT, `NativeLib=Shared`), a C library with the
+API in [include/idbparser.h](../include/idbparser.h). `python/` wraps it with cffi.
+
+## C API rules
+
+- Every function returns an `idb_status`. `IDB_OK` is success, `IDB_END` ends a cursor,
+  `IDB_NOT_FOUND` is a missing value. Other codes are errors; `idb_last_error()` gives the message
+  of the last failed call on the calling thread, valid until the next failure on that thread.
+- Handles (`idb_db`, `idb_cursor`, `idb_btree_cursor`) are opaque ids, never reused. A stale or
+  freed handle gives `IDB_ERR_HANDLE`; a cursor whose database was closed gives `IDB_ERR_STATE`.
+  Free cursors with `idb_cursor_free` or `idb_btree_cursor_free`, also after closing the database.
+- Strings are UTF-8 and NUL terminated, in and out.
+- Strings and bytes returned through `char **` or `uint8_t **` belong to the caller: release them
+  with `idb_free`.
+- Pointers inside a struct filled by a cursor belong to the cursor and stay valid until its next
+  call or until it is freed. Pointers filled by `idb_find_segment`, `idb_find_function` and
+  `idb_find_function_chunk` stay valid until the next call of the same kind on that database.
+- Exceptions never cross the boundary.
+- A database and its cursors must be used from one thread at a time. Different databases may be
+  used from different threads.
+- Edits stay in memory until `idb_write` writes a new file. It refuses the open file as output.
+
+`include/idbparser.h` is hand-written. `NativeHeaderTests` checks it against the `EntryPoint`
+names, parameter counts and struct layouts in `src/IdbParser.Native`, and `tests/native/run.sh`
+compares it with the exported symbols, then builds and runs `tests/native/smoke.c` (including an
+RSS check over 1000 open and read cycles).
+
+## Build
+
+```sh
+dotnet publish src/IdbParser.Native -c Release -r linux-x64 -o artifacts/native/linux-x64
+tests/native/run.sh            # publish, check exports, run the C smoke test
+bindings/python/build.sh       # publish, copy into the package, build the wheel
+```
+
+## Other platforms
+
+Native AOT does not cross-compile between operating systems: a Windows `idbparser.dll` must be
+published on Windows (MSVC linker) and a macOS `libidbparser.dylib` on macOS (Xcode command line
+tools). Each platform needs its own wheel, built on that platform (for example in CI runners for
+`win-x64`, `osx-arm64`, `osx-x64`, `linux-arm64`) with `-r <rid>` in `build.sh`. Within one OS,
+architectures can be cross-compiled given the target sysroot or toolchain. Linux wheels are tagged
+`linux_x86_64`; PyPI needs a `manylinux` tag, which requires building on an old enough glibc (the
+library needs the glibc of the build machine) and retagging with `auditwheel`.

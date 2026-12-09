@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=70", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "idbparser"
+version = "0.1.0"
+description = "Read, edit and write IDA Pro databases (.idb, .i64) without IDA"
+readme = "README.md"
+license = "MIT"
+authors = [{ name = "TGE" }]
+requires-python = ">=3.9"
+dependencies = ["cffi>=1.15"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: POSIX :: Linux",
+    "Topic :: Software Development :: Disassemblers",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+packages = ["idbparser"]
+
+[tool.setuptools.package-data]
+idbparser = ["py.typed", "idbparser.h", "libidbparser.so", "libidbparser.dylib", "idbparser.dll"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
