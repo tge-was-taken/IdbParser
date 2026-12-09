@@ -35,6 +35,7 @@ internal enum DumpCommand : byte
     Macros,
     Checksums,
     Write,
+    Json,
 }
 
 internal sealed record DumpOptions(string Path, DumpCommand Command, string? Argument, long Limit, string? TempDirectory, string? TilDirectory)
@@ -47,6 +48,12 @@ internal sealed record DumpOptions(string Path, DumpCommand Command, string? Arg
 
     /// <summary>Edit script applied after open, before the command.</summary>
     public string? EditScript { get; init; }
+
+    /// <summary>Output path for --json; null writes to stdout.</summary>
+    public string? JsonOutput { get; init; }
+
+    /// <summary>Options for --json.</summary>
+    public IdbParser.Json.JsonDumpOptions JsonOptions { get; init; } = IdbParser.Json.JsonDumpOptions.Default;
 
     public CancellationToken Cancel { get; init; }
 }
@@ -108,6 +115,11 @@ internal static class DumpTool
           --edit FILE       apply an edit script first (see scripts/groundtruth/edits.py)
           --release-mib N   drop mapped pages from RSS after N MiB read (default 64, 0 never)
           --progress        print progress of decompression, writes, checksums and page walks to stderr
+          --json            dump every section and record as JSON to stdout (or -o FILE)
+          -o FILE           with --json: write to FILE instead of stdout
+          --json-pretty     with --json: indent the output
+          --json-sections L with --json: comma list of header,sections,id0,netnodes,id1,id2,nam,til,seg,database
+          --json-raw FMT    with --json: hex (default), base64 or none for stored bytes
         Ctrl+C cancels; a cancelled --write leaves no output file.
         """;
 
@@ -179,6 +191,9 @@ internal static class DumpTool
                     foreach (var r in await idb.VerifyChecksumsAsync(progress, options.Cancel).ConfigureAwait(false))
                         output.WriteLine($"{(r.Kind?.ToString() ?? "stream"),-8} {r.Status,-11} stored 0x{r.Stored:X8} computed 0x{r.Computed:X8}");
                     break;
+                case DumpCommand.Json:
+                    WriteJson(idb, output, options);
+                    break;
                 default:
                     ApiDump.Run(idb, output, options);
                     break;
@@ -222,6 +237,8 @@ internal static class DumpTool
         bool showProgress = false;
         long releaseInterval = IdbOpenOptions.Default.PageReleaseInterval;
         string? editScript = null;
+        string? jsonOutput = null;
+        var jsonOptions = IdbParser.Json.JsonDumpOptions.Default;
         for (int i = 1; i < args.Length; i++)
         {
             switch (args[i])
@@ -348,11 +365,82 @@ internal static class DumpTool
                 case "--edit" when i + 1 < args.Length:
                     editScript = args[++i];
                     break;
+                case "--json":
+                    command = DumpCommand.Json;
+                    break;
+                case "-o" when i + 1 < args.Length:
+                    jsonOutput = args[++i];
+                    break;
+                case "--json-pretty":
+                    jsonOptions = jsonOptions with { Indented = true };
+                    break;
+                case "--json-sections" when i + 1 < args.Length:
+                    jsonOptions = jsonOptions with { Sections = ParseSections(args[++i]) };
+                    break;
+                case "--json-raw" when i + 1 < args.Length:
+                    jsonOptions = jsonOptions with
+                    {
+                        RawFormat = args[++i] switch
+                        {
+                            "hex" => IdbParser.Json.JsonRawFormat.Hex,
+                            "base64" => IdbParser.Json.JsonRawFormat.Base64,
+                            "none" => IdbParser.Json.JsonRawFormat.None,
+                            _ => throw new ArgumentException($"unknown raw format {args[i]}"),
+                        },
+                    };
+                    break;
                 default:
                     return null;
             }
         }
-        return new DumpOptions(path, command, argument, limit, temp, tilFolder) { Write = write, ShowProgress = showProgress, EditScript = editScript, PageReleaseInterval = releaseInterval };
+        return new DumpOptions(path, command, argument, limit, temp, tilFolder) { Write = write, ShowProgress = showProgress, EditScript = editScript, PageReleaseInterval = releaseInterval, JsonOutput = jsonOutput, JsonOptions = jsonOptions };
+    }
+
+    private static IdbParser.Json.JsonDumpSection ParseSections(string list)
+    {
+        var sections = IdbParser.Json.JsonDumpSection.None;
+        foreach (string part in list.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            sections |= part.ToLowerInvariant() switch
+            {
+                "header" => IdbParser.Json.JsonDumpSection.Header,
+                "sections" => IdbParser.Json.JsonDumpSection.Sections,
+                "id0" => IdbParser.Json.JsonDumpSection.Id0,
+                "netnodes" => IdbParser.Json.JsonDumpSection.Netnodes,
+                "id1" => IdbParser.Json.JsonDumpSection.Id1,
+                "id2" => IdbParser.Json.JsonDumpSection.Id2,
+                "nam" => IdbParser.Json.JsonDumpSection.Nam,
+                "til" => IdbParser.Json.JsonDumpSection.Til,
+                "seg" => IdbParser.Json.JsonDumpSection.Seg,
+                "database" => IdbParser.Json.JsonDumpSection.Database,
+                "all" => IdbParser.Json.JsonDumpSection.All,
+                _ => throw new ArgumentException($"unknown json section {part}"),
+            };
+        }
+        return sections;
+    }
+
+    private static void WriteJson(IdbFile idb, TextWriter output, DumpOptions options)
+    {
+        Stream target = options.JsonOutput is { } path
+            ? new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None)
+            : Console.OpenStandardOutput();
+        IdbParser.Json.JsonDumpReport report;
+        try
+        {
+            report = IdbParser.Json.IdbJsonDump.Write(idb, target, options.JsonOptions);
+        }
+        finally
+        {
+            if (options.JsonOutput is not null)
+                target.Dispose();
+            else
+                target.Flush();
+        }
+        if (options.JsonOutput is { } outPath)
+            output.WriteLine($"wrote {outPath} ({report.BytesWritten} bytes, {report.Failures.Count} failures)");
+        else
+            Console.Error.WriteLine($"{report.BytesWritten} bytes, {report.Failures.Count} failures");
     }
 
     private static void PrintSummary(IdbFile idb, TextWriter output, IProgress<IdbProgress>? progress, CancellationToken cancel)
