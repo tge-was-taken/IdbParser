@@ -38,6 +38,7 @@ internal enum DumpCommand : byte
     Json,
     Unpack,
     Pack,
+    Salvage,
 }
 
 internal sealed record DumpOptions(string Path, DumpCommand Command, string? Argument, long Limit, string? TempDirectory, string? TilDirectory)
@@ -59,6 +60,11 @@ internal sealed record DumpOptions(string Path, DumpCommand Command, string? Arg
 
     /// <summary>Options for --json.</summary>
     public IdbParser.Json.JsonDumpOptions JsonOptions { get; init; } = IdbParser.Json.JsonDumpOptions.Default;
+
+    /// <summary>With --salvage: where to write the repaired database and the report.</summary>
+    public string? RepairOutput { get; init; }
+
+    public string? SalvageReportPath { get; init; }
 
     public CancellationToken Cancel { get; init; }
 }
@@ -87,6 +93,7 @@ internal static class DumpTool
     private const string Usage = """
         usage: idbdump <file> [command] [--limit N] [--temp DIR] [--til-dir DIR]
                idbdump --pack <folder> -o OUT [--header-version 6|910] [--compress KIND]
+               idbdump --salvage <file> [--repair OUT] [--salvage-report PATH]
         <file> is a database or a .til file (only the type commands apply to .til files).
           (none)            header, sections, B-tree header and page stats
           --walk            walk every record forward: count, key order, time
@@ -122,6 +129,10 @@ internal static class DumpTool
           --unpack DIR      write each section to DIR as IDA's part files (name.id0, .id1, .nam, .til, .id2)
           --pack DIR        pack the part files in DIR (named like OUT, or the only set) into OUT;
                             OUT ending in .idb gets the IDA1 word size marker, else IDA2
+          --salvage FILE    read a damaged database page by page, print the faults and recovered counts;
+                            exit 1 when it finds faults
+          --repair OUT      with --salvage: write the recovered database to OUT, in the input's format
+          --salvage-report PATH  with --salvage: also write the report to PATH
           --header-version V  with --pack: 910 (default) or 6
           --edit FILE       apply an edit script first (see scripts/groundtruth/edits.py)
           --release-mib N   drop mapped pages from RSS after N MiB read (default 64, 0 never)
@@ -165,6 +176,27 @@ internal static class DumpTool
                 await IdbFile.PackAsync(options.Path, packed, pack, progress, options.Cancel).ConfigureAwait(false);
                 output.WriteLine($"wrote {packed} ({new FileInfo(packed).Length} bytes)");
                 return 0;
+            }
+            if (options.Command == DumpCommand.Salvage)
+            {
+                var repair = new IdbParser.Salvage.IdbRepairOptions { TempDirectory = options.TempDirectory };
+                IdbParser.Salvage.SalvageReport report;
+                if (options.RepairOutput is string repaired)
+                {
+                    report = IdbParser.Salvage.IdbSalvage.Repair(options.Path, repaired, repair);
+                }
+                else
+                {
+                    using var result = IdbParser.Salvage.IdbSalvage.Open(options.Path, repair);
+                    report = result.Report;
+                }
+                string text = report.Format();
+                output.Write(text);
+                if (options.RepairOutput is not null)
+                    output.WriteLine($"wrote {options.RepairOutput} ({new FileInfo(options.RepairOutput).Length} bytes)");
+                if (options.SalvageReportPath is string reportPath)
+                    File.WriteAllText(reportPath, text);
+                return report.IsClean ? 0 : 1;
             }
             if (IsTilFile(options.Path))
             {
@@ -264,7 +296,15 @@ internal static class DumpTool
         string? jsonOutput = null;
         var jsonOptions = IdbParser.Json.JsonDumpOptions.Default;
         var pack = new IdbPackOptions();
+        string? repairOutput = null;
+        string? salvageReport = null;
         int first = 1;
+        if (args[0] == "--salvage" && args.Length > 1)
+        {
+            command = DumpCommand.Salvage;
+            path = args[1];
+            first = 2;
+        }
         if (args[0] == "--pack" && args.Length > 1)
         {
             command = DumpCommand.Pack;
@@ -383,6 +423,12 @@ internal static class DumpTool
                     command = DumpCommand.Unpack;
                     argument = args[++i];
                     break;
+                case "--repair" when command == DumpCommand.Salvage && i + 1 < args.Length:
+                    repairOutput = args[++i];
+                    break;
+                case "--salvage-report" when command == DumpCommand.Salvage && i + 1 < args.Length:
+                    salvageReport = args[++i];
+                    break;
                 case "--header-version" when i + 1 < args.Length:
                     pack = pack with
                     {
@@ -440,7 +486,7 @@ internal static class DumpTool
                     return null;
             }
         }
-        return new DumpOptions(path, command, argument, limit, temp, tilFolder) { Write = write, Pack = pack, ShowProgress = showProgress, EditScript = editScript, PageReleaseInterval = releaseInterval, JsonOutput = jsonOutput, JsonOptions = jsonOptions };
+        return new DumpOptions(path, command, argument, limit, temp, tilFolder) { Write = write, Pack = pack, ShowProgress = showProgress, EditScript = editScript, PageReleaseInterval = releaseInterval, JsonOutput = jsonOutput, JsonOptions = jsonOptions, RepairOutput = repairOutput, SalvageReportPath = salvageReport };
     }
 
     private static IdbParser.Json.JsonDumpSection ParseSections(string list)
