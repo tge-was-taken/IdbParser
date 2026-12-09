@@ -7,8 +7,8 @@ db=$1
 dir=$2
 decls=${3:-}
 repo=$(dirname "$(dirname "$(dirname "$(readlink -f "$0")")")")
-idat="/mnt/c/Program Files/IDA Professional 9.3/idat.exe"
-wintemp=${IDBPARSER_WINTEMP:-/path/to/windows-temp}/idbaddr-$(basename "$dir")
+idat=${IDBPARSER_IDAT:?set IDBPARSER_IDAT to the WSL path of idat.exe}
+wintemp=${IDBPARSER_WINTEMP:?set IDBPARSER_WINTEMP to the WSL path of a Windows temp folder}/idbaddr-$(basename "$dir")
 ext=${db##*.}
 rm -rf "$wintemp"
 mkdir -p "$dir" "$wintemp"

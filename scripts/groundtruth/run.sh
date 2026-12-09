@@ -6,9 +6,9 @@
 set -eu
 db=$1
 name=$2
-work=${IDBPARSER_WORK:-$HOME/.local/state/idbparser-work}
-idat="/mnt/c/Program Files/IDA Professional 9.3/idat.exe"
-tmp=${IDBPARSER_WINTEMP:-/path/to/windows-temp}/idbgt-$name
+work=${IDBPARSER_WORK:?set IDBPARSER_WORK to the work folder}
+idat=${IDBPARSER_IDAT:?set IDBPARSER_IDAT to the WSL path of idat.exe}
+tmp=${IDBPARSER_WINTEMP:?set IDBPARSER_WINTEMP to the WSL path of a Windows temp folder}/idbgt-$name
 out=$work/groundtruth/$name
 mkdir -p "$tmp" "$out"
 ext=${db##*.}

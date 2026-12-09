@@ -4,10 +4,10 @@
 set -eu
 til=$1
 name=$2
-work=${IDBPARSER_WORK:-$HOME/.local/state/idbparser-work}
+work=${IDBPARSER_WORK:?set IDBPARSER_WORK to the work folder}
 host=${3:-$work/samples/ctdata.o.i64}
-idat="/mnt/c/Program Files/IDA Professional 9.3/idat.exe"
-tmp=${IDBPARSER_WINTEMP:-/path/to/windows-temp}/idbgt-til-$name
+idat=${IDBPARSER_IDAT:?set IDBPARSER_IDAT to the WSL path of idat.exe}
+tmp=${IDBPARSER_WINTEMP:?set IDBPARSER_WINTEMP to the WSL path of a Windows temp folder}/idbgt-til-$name
 out=$work/groundtruth/til-$name
 mkdir -p "$tmp" "$out"
 cp -f "$host" "$tmp/host.i64"

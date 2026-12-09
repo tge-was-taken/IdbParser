@@ -1,6 +1,6 @@
 #!/bin/sh
 # Runs validate.sh over the writer sample set (v6 and v910) and prints one line per variant.
-work=${IDBPARSER_WORK:-$HOME/.local/state/idbparser-work}
+work=${IDBPARSER_WORK:?set IDBPARSER_WORK to the work folder}
 v=$(dirname "$(readlink -f "$0")")/validate.sh
 k=$work/refs/idb-rs/resources/idbs/kernel32
 status=0

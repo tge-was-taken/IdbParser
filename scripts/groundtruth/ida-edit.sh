@@ -6,8 +6,8 @@ db=$1
 edits=$2
 dir=$3
 repo=$(dirname "$(dirname "$(dirname "$(readlink -f "$0")")")")
-idat="/mnt/c/Program Files/IDA Professional 9.3/idat.exe"
-wintemp=${IDBPARSER_WINTEMP:-/path/to/windows-temp}/idbedit-$(basename "$dir")
+idat=${IDBPARSER_IDAT:?set IDBPARSER_IDAT to the WSL path of idat.exe}
+wintemp=${IDBPARSER_WINTEMP:?set IDBPARSER_WINTEMP to the WSL path of a Windows temp folder}/idbedit-$(basename "$dir")
 ext=${db##*.}
 rm -rf "$dir/export" "$wintemp"
 mkdir -p "$dir/export" "$wintemp"

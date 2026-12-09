@@ -10,11 +10,11 @@ db=$1
 name=$2
 variant=$3
 shift 3
-work=${IDBPARSER_WORK:-$HOME/.local/state/idbparser-work}
+work=${IDBPARSER_WORK:?set IDBPARSER_WORK to the work folder}
 repo=$(dirname "$(dirname "$(dirname "$(readlink -f "$0")")")")
 idbdump=${IDBDUMP:-$repo/tools/idbdump/bin/Release/net11.0/idbdump}
-idat="/mnt/c/Program Files/IDA Professional 9.3/idat.exe"
-wintemp=${IDBPARSER_WINTEMP:-/path/to/windows-temp}/idbval-$name-$variant
+idat=${IDBPARSER_IDAT:?set IDBPARSER_IDAT to the WSL path of idat.exe}
+wintemp=${IDBPARSER_WINTEMP:?set IDBPARSER_WINTEMP to the WSL path of a Windows temp folder}/idbval-$name-$variant
 results=${IDBPARSER_VALIDATE:-$work/ida-validate}
 dir=$results/$name/$variant
 ext=${db##*.}
