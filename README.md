@@ -75,6 +75,29 @@ The examples compile in [samples/Examples](samples/Examples). Open options (in m
 page release interval, temp directory) are in `IdbOpenOptions`. Set `PageReleaseInterval = 0` for
 speed when resident memory does not matter.
 
+## JSON dump
+
+`idbdump <db> --json` writes every section and record as JSON: typed where the library
+decodes a structure, lowercase hex of the stored bytes where it does not. It streams, so a
+multi-gigabyte database dumps in constant memory, and the output is deterministic. The format
+is in [spec/json.md](spec/json.md).
+
+```
+idbdump notepad.exe.i64 --json --json-sections header,sections --json-raw none
+```
+
+```json
+{
+  "file": {"header":{"magic":"Ida2","version":910,"wordSize":8,...},"info":{"processor":"...",...}},
+  "sections": [{"region":"Header","offset":"0x0000000000000000","length":"0x00000000000000ed"},
+               {"region":"SectionData","section":"Id0","dataOffset":"0x...","compression":"None",...}]
+}
+```
+
+Options: `--json-pretty` indents, `--json-sections <list>` picks sections
+(`header,sections,id0,netnodes,id1,id2,nam,til,seg,database`), `--json-raw hex|base64|none`
+picks the raw byte format, and `-o FILE` writes to a file.
+
 ## Performance
 
 Native AOT, minimum wall time of 9 runs, shared machine. `default.exe.idb` is a 32-bit database
@@ -149,6 +172,8 @@ version from the tag and pushes the package and symbols to nuget.org with truste
   `FunctionArg.Location` and `FunctionType.ReturnLocation` are `ArgLocation?`.
 - Added `IdbFile.TryGetAddressType`, `GetAddressType`, `TryGetAddressTypeBytes`, `PrintAddressType`,
   `Registers`, `TryGetSwitchInfo` and `SwitchInfo`, with matching idbdump options, C functions and Python methods.
+- Added a JSON fallback dump: `IdbJsonDump.Write`/`WriteAsync` and `idbdump --json`, streaming
+  every section and record to JSON in constant memory ([spec/json.md](spec/json.md)).
 
 ## License
 
