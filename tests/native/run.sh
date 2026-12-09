@@ -1,6 +1,7 @@
 #!/bin/sh
 # Publishes libidbparser, checks its exports against the header, builds smoke.c and runs it.
-# Usage: run.sh [database] [cycles] [til file]. Linux and macOS; run.ps1 is the Windows version.
+# Usage: run.sh [database] [cycles] [til file]. Defaults come from IDBPARSER_SAMPLES; without a
+# database it stops after the build. Linux and macOS; run.ps1 is the Windows version.
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
 case "$(uname -s)-$(uname -m)" in
@@ -10,9 +11,9 @@ case "$(uname -s)-$(uname -m)" in
     *) rid=linux-x64 lib=libidbparser.so ;;
 esac
 out=${IDBPARSER_NATIVE_OUT:-$root/artifacts/native/$rid}
-db=${1:-$root/tests/IdbParser.Tests/Fixtures/ctdata.o.i64}
+db=${1:-${IDBPARSER_SAMPLES:+$IDBPARSER_SAMPLES/ctdata.o.i64}}
 cycles=${2:-1000}
-til=${3:-$HOME/.local/state/idbparser-work/samples/3dpinball-ps2.elf.til}
+til=${3:-${IDBPARSER_SAMPLES:+$IDBPARSER_SAMPLES/3dpinball-ps2.elf.til}}
 [ -f "$til" ] || til=
 dotnet=${DOTNET:-dotnet}
 
@@ -35,4 +36,8 @@ fi
 
 cc -std=c11 $defines -Wall -Wextra -Werror -O1 -I"$root/include" "$root/tests/native/smoke.c" \
     -L"$out" -lidbparser -Wl,-rpath,"$out" -o "$out/smoke"
+if [ ! -f "$db" ]; then
+    echo "no database (set IDBPARSER_SAMPLES or pass one); built only"
+    exit 0
+fi
 "$out/smoke" "$db" "$out" "$cycles" $til

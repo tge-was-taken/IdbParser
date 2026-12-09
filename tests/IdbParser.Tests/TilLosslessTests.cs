@@ -7,11 +7,7 @@ public class TilLosslessTests
 {
     public static IEnumerable<string> AllSamples() => Samples.All();
 
-    public static IEnumerable<string> StockTils() =>
-        Directory.Exists(Samples.IdaTilFolder)
-            ? Directory.EnumerateFiles(Samples.IdaTilFolder, "*.til", SearchOption.AllDirectories)
-                .Select(path => Path.GetRelativePath(Samples.IdaTilFolder, path)).Order(StringComparer.Ordinal)
-            : ["missing"];
+    public static IEnumerable<string> StockTils() => Samples.GetStockTils();
 
     [Test]
     [MethodDataSource(nameof(AllSamples))]

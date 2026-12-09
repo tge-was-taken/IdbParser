@@ -1,59 +1,68 @@
 namespace IdbParser.Tests;
 
-/// <summary>Sample databases: small fixtures copied into the repo, larger ones from the work folder.</summary>
+/// <summary>Sample databases from the folders in <see cref="TestConfig"/>; tests skip when they are not set.</summary>
 internal static class Samples
 {
-    private static readonly string WorkFolder =
-        Environment.GetEnvironmentVariable("IDBPARSER_WORK")
-        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local/state/idbparser-work");
+    private static TestConfig Config => TestConfig.Current;
 
     public const string CtData = "ctdata.o.i64";
     public const string M507Snapshot = "m507dll.elf_20260914214343.i64";
     public const string NotepadZstd = "np_z.exe.i64";
 
-    /// <summary>til folder of an IDA 9.3 install: IDBPARSER_IDA_TIL, else the default install path.</summary>
-    public static readonly string IdaTilFolder = Environment.GetEnvironmentVariable("IDBPARSER_IDA_TIL")
-        ?? (OperatingSystem.IsWindows() ? @"C:\Program Files\IDA Professional 9.3\til" : "/mnt/c/Program Files/IDA Professional 9.3/til");
+    public static string IdaTilFolder => Config.IdaTilFolder ?? Skip("IDBPARSER_IDA_TIL is not set");
 
-    public static string GroundTruthFolder => Path.Combine(WorkFolder, "groundtruth");
+    public static string GroundTruthFolder =>
+        Config.WorkFolder is { } work ? Path.Combine(work, "groundtruth") : Skip("IDBPARSER_SAMPLES is not set");
 
-    public static string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures", name);
+    public static string P5rMain => Config.P5rMain ?? Skip("IDBPARSER_P5R_MAIN is not set");
 
-    /// <summary>File names of every sample database in the work folder, or the fixtures when it is missing.</summary>
+    /// <summary>Relative paths of the .til files in the IDA til folder, or a placeholder that skips.</summary>
+    public static IEnumerable<string> GetStockTils() =>
+        Config.IdaTilFolder is { } folder && Directory.Exists(folder)
+            ? Directory.EnumerateFiles(folder, "*.til", SearchOption.AllDirectories)
+                .Select(path => Path.GetRelativePath(folder, path)).Order(StringComparer.Ordinal)
+            : ["missing"];
+
+    private static string? IdbRsFolder => Config.WorkFolder is { } work ? Path.Combine(work, "refs/idb-rs/resources/idbs") : null;
+
+    /// <summary>File names of every sample database, or one name that skips when there are none.</summary>
     public static IEnumerable<string> All()
     {
-        string[] folders = [Path.Combine(WorkFolder, "samples"), Path.Combine(WorkFolder, "refs/idb-rs/resources/idbs")];
-        var names = folders.Where(Directory.Exists)
-            .SelectMany(folder => Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
+        var names = new[] { Config.SamplesFolder, IdbRsFolder }
+            .Where(folder => folder is not null && Directory.Exists(folder))
+            .SelectMany(folder => Directory.EnumerateFiles(folder!, "*", SearchOption.AllDirectories))
             .Where(path => path.EndsWith(".i64", StringComparison.Ordinal) || path.EndsWith(".idb", StringComparison.Ordinal))
             .Select(path => Path.GetFileName(path))
             .Order(StringComparer.Ordinal)
             .ToList();
-        return names.Count > 0 ? names : [CtData, M507Snapshot, NotepadZstd];
+        return names.Count > 0 ? names : [CtData];
     }
 
-    /// <summary>Fixture if present, else a sample under the work folder; skips the test when neither exists.</summary>
+    /// <summary>Path of a sample; skips the test when it is not found.</summary>
     public static string Get(string name)
     {
-        string fixture = Fixture(name);
-        if (File.Exists(fixture))
-            return fixture;
-        string[] candidates =
+        string? idbRs = IdbRsFolder;
+        string?[] folders =
         [
-            Path.Combine(WorkFolder, "samples", name),
-            Path.Combine(WorkFolder, "refs/idb-rs/resources/idbs/kernel32", name),
-            Path.Combine(WorkFolder, "refs/idb-rs/resources/idbs", name),
-            Path.Combine(WorkFolder, "refs/idb-rs/resources/idbs/ls", name),
-            Path.Combine(WorkFolder, "refs/idb-rs/resources/idbs/local", name),
-            Path.Combine(WorkFolder, "refs/idb-rs/resources/idbs/y0da-new", name),
-            Path.Combine(WorkFolder, "refs/python-idb/tests/data", name),
+            Config.SamplesFolder,
+            idbRs is null ? null : Path.Combine(idbRs, "kernel32"),
+            idbRs,
+            idbRs is null ? null : Path.Combine(idbRs, "ls"),
+            idbRs is null ? null : Path.Combine(idbRs, "local"),
+            idbRs is null ? null : Path.Combine(idbRs, "y0da-new"),
+            Config.WorkFolder is { } work ? Path.Combine(work, "refs/python-idb/tests/data") : null,
         ];
-        foreach (string path in candidates)
+        foreach (string? folder in folders)
         {
-            if (File.Exists(path))
-                return path;
+            if (folder is not null && File.Exists(Path.Combine(folder, name)))
+                return Path.Combine(folder, name);
         }
-        Skip.Test($"sample {name} not found");
+        return Skip($"sample {name} not found");
+    }
+
+    private static string Skip(string reason)
+    {
+        TUnit.Core.Skip.Test(reason);
         return "";
     }
 }

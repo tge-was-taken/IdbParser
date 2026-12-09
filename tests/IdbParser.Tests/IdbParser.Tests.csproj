@@ -11,6 +11,9 @@
     <ProjectReference Include="../../src/IdbParser/IdbParser.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="Fixtures/**" CopyToOutputDirectory="PreserveNewest" LinkBase="Fixtures" />
+    <AssemblyMetadata Include="IdbParserSamples" Value="$(IdbParserSamples)" />
+    <AssemblyMetadata Include="IdbParserWork" Value="$(IdbParserWork)" />
+    <AssemblyMetadata Include="IdbParserIdaTil" Value="$(IdbParserIdaTil)" />
+    <AssemblyMetadata Include="IdbParserP5rMain" Value="$(IdbParserP5rMain)" />
   </ItemGroup>
 </Project>

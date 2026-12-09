@@ -7,8 +7,6 @@ namespace IdbParser.Tests;
 /// <summary>Address types, argument locations and switch info against IDA exports.</summary>
 public class AddressInfoTests
 {
-    private const string P5rMain = "/path/to/main.elf.i64";
-
     private static string GetGroundTruth(string sample, string file) =>
         Path.Combine(Samples.GroundTruthFolder, sample, file);
 
@@ -100,10 +98,11 @@ public class AddressInfoTests
     [Test]
     public async Task P5rTypesDecodeAndReencode()
     {
-        if (!File.Exists(P5rMain))
-            Skip.Test($"{P5rMain} not found");
+        string p5rMain = Samples.P5rMain;
+        if (!File.Exists(p5rMain))
+            Skip.Test($"{p5rMain} not found");
         var rows = ReadRows("p5r-main", "types.tsv");
-        using var idb = IdbFile.Open(P5rMain);
+        using var idb = IdbFile.Open(p5rMain);
         await CheckTypes(idb, rows, null);
         await Assert.That(rows.Count(row => row[2].Length > 0)).IsEqualTo(89);
     }
@@ -111,9 +110,10 @@ public class AddressInfoTests
     [Test]
     public async Task P5rUsercallArgumentLocations()
     {
-        if (!File.Exists(P5rMain))
-            Skip.Test($"{P5rMain} not found");
-        using var idb = IdbFile.Open(P5rMain);
+        string p5rMain = Samples.P5rMain;
+        if (!File.Exists(p5rMain))
+            Skip.Test($"{p5rMain} not found");
+        using var idb = IdbFile.Open(p5rMain);
         await Assert.That(idb.PrintAddressType(0x10000, "btl_10000"))
             .IsEqualTo("__int64 __usercall btl_10000@<X0>(_BYTE *a1@<X0>, __int64 a2@<X8>);");
         var function = (FunctionType)idb.GetAddressType(0x10000)!;
@@ -124,10 +124,11 @@ public class AddressInfoTests
     [Test]
     public async Task P5rSwitchesMatch()
     {
-        if (!File.Exists(P5rMain))
-            Skip.Test($"{P5rMain} not found");
+        string p5rMain = Samples.P5rMain;
+        if (!File.Exists(p5rMain))
+            Skip.Test($"{p5rMain} not found");
         var rows = ReadRows("p5r-main", "switches.tsv");
-        using var idb = IdbFile.Open(P5rMain);
+        using var idb = IdbFile.Open(p5rMain);
         await CheckSwitches(idb, rows);
         await Assert.That(idb.TryGetSwitchInfo(0x2AF8, out var s)).IsTrue();
         await Assert.That(s.JumpTable).IsEqualTo(0x1535C70UL);

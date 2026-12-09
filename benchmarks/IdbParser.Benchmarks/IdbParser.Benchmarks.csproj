@@ -9,6 +9,9 @@
     <PackageReference Include="BenchmarkDotNet" />
   </ItemGroup>
   <ItemGroup>
+    <AssemblyMetadata Include="IdbParserSamples" Value="$(IdbParserSamples)" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../../src/IdbParser/IdbParser.csproj" />
   </ItemGroup>
 </Project>

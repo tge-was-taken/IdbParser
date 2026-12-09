@@ -5,12 +5,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from conftest import SAMPLES, WORK, find_sample, idbdump
+from conftest import P5R_MAIN, SAMPLES, WORK, find_sample, idbdump
 
 import idbparser
 
 NO_ADDRESS = 0xFFFFFFFFFFFFFFFF
-P5R = Path("/path/to/main.elf.i64")
 
 
 @pytest.fixture(params=[*SAMPLES, "np_u-loc.i64"])
@@ -77,7 +76,8 @@ def test_switch_fields() -> None:
 
 def test_usercall_ground_truth() -> None:
     path = find_sample("np_u-loc.i64")
-    rows = (WORK / "groundtruth/np_u-loc/types.tsv").read_text().splitlines() if (WORK / "groundtruth/np_u-loc/types.tsv").exists() else []
+    truth = WORK / "groundtruth/np_u-loc/types.tsv" if WORK else None
+    rows = truth.read_text().splitlines() if truth and truth.exists() else []
     if not rows:
         pytest.skip("no ground truth")
     with idbparser.open(path) as db:
@@ -87,9 +87,9 @@ def test_usercall_ground_truth() -> None:
                 assert db.get_address_type(int(ea, 16)) == declaration + ";"
 
 
-@pytest.mark.skipif(not P5R.exists(), reason="p5r database not found")
+@pytest.mark.skipif(not P5R_MAIN or not P5R_MAIN.exists(), reason="IDBPARSER_P5R_MAIN not set or missing")
 def test_p5r_btl_10000() -> None:
-    with idbparser.open(P5R) as db:
+    with idbparser.open(P5R_MAIN) as db:
         declaration = db.get_address_type(0x10000)
         assert declaration is not None and "@<X0>(_BYTE *a1@<X0>, __int64 a2@<X8>)" in declaration
         info = db.get_switch_info(0x2AF8)

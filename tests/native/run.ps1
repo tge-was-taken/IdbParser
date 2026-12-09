@@ -1,9 +1,10 @@
 # Publishes idbparser.dll, checks its exports against the header, builds smoke.c with MSVC and runs it.
-# Usage: run.ps1 [database] [cycles] [til file]. Needs Visual Studio or the Build Tools with the C++ workload.
+# Usage: run.ps1 [database] [cycles] [til file]. Defaults come from IDBPARSER_SAMPLES; without a
+# database it stops after the build. Needs Visual Studio or the Build Tools with the C++ workload.
 param(
-    [string]$Database = "$PSScriptRoot\..\IdbParser.Tests\Fixtures\ctdata.o.i64",
+    [string]$Database = $(if ($env:IDBPARSER_SAMPLES) { "$env:IDBPARSER_SAMPLES\ctdata.o.i64" } else { "" }),
     [int]$Cycles = 1000,
-    [string]$Til = ""
+    [string]$Til = $(if ($env:IDBPARSER_SAMPLES) { "$env:IDBPARSER_SAMPLES\3dpinball-ps2.elf.til" } else { "" })
 )
 $ErrorActionPreference = "Stop"
 $root = Resolve-Path "$PSScriptRoot\..\.."
@@ -30,6 +31,10 @@ if ($diff) {
 
 cmd /c "`"$vcvars`" >nul && cl /nologo /std:c11 /W4 /WX /O1 /I`"$root\include`" `"$root\tests\native\smoke.c`" /Fo`"$out\\`" /Fe`"$out\smoke.exe`" /link `"$out\idbparser.lib`" psapi.lib"
 if ($LASTEXITCODE -ne 0) { exit 1 }
+if (-not $Database -or -not (Test-Path $Database)) {
+    Write-Output "no database (set IDBPARSER_SAMPLES or pass one); built only"
+    exit 0
+}
 $arguments = @($Database, $out, $Cycles)
 if ($Til -and (Test-Path $Til)) { $arguments += $Til }
 & "$out\smoke.exe" @arguments
