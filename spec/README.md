@@ -5,6 +5,9 @@ libraries (`.til`), as read by `idb.hexpat` and `til.hexpat` in this folder.
 All integers are little-endian unless stated. "Word" is 4 bytes in `IDA0`/`IDA1`
 files and 8 bytes in `IDA2` files.
 
+The JSON fallback dump format produced by `IdbJsonDump` and `idbdump --json` is
+described in [json.md](json.md).
+
 ## Sources
 
 Every fact carries a source tag.

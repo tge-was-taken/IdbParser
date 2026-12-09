@@ -102,7 +102,8 @@ walks in 2.8 s in 63 MiB.
 ## Layout
 
 - `src/IdbParser`: the library.
-- `spec/`: format description and ImHex patterns.
+- `spec/`: format description and ImHex patterns. The JSON fallback format is in
+  [spec/json.md](spec/json.md).
 - `samples/Examples`: the usage examples.
 - `tools/idbdump`: command line dump tool.
 - `src/IdbParser.Native`, `include/idbparser.h`: C API (Native AOT shared library).
