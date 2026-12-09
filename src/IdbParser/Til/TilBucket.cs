@@ -201,6 +201,40 @@ public sealed unsafe class TilBucket
         return sortedByName = order;
     }
 
+    /// <summary>Entries from the start that read without error, at most <paramref name="limit"/>; returns their byte length.</summary>
+    internal int GetReadablePrefix(int limit, out int count)
+    {
+        var span = Span;
+        int pos = 0;
+        count = 0;
+        while (count < limit && pos < span.Length)
+        {
+            int next = pos;
+            try
+            {
+                if (isMacros)
+                {
+                    ReadCString(span, ref next);
+                    next += 2;
+                    if (next > span.Length)
+                        break;
+                    ReadCString(span, ref next);
+                }
+                else
+                {
+                    ReadEntry(span, ref next, count);
+                }
+            }
+            catch (Exception e) when (e is InvalidDataException or ArgumentOutOfRangeException or IndexOutOfRangeException)
+            {
+                break;
+            }
+            pos = next;
+            count++;
+        }
+        return pos;
+    }
+
     private int[] GetOffsets()
     {
         if (offsets is not null)
