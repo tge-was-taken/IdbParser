@@ -37,7 +37,9 @@
       <ResolvedFileToPublish Remove="$(NativeBinary)" />
       <ResolvedFileToPublish Include="$(NativeBinary)" RelativePath="$(NativeLibraryName)" CopyToPublishDirectory="PreserveNewest" />
       <ResolvedFileToPublish Include="$(NativeImportLibrary)" RelativePath="idbparser.lib" CopyToPublishDirectory="PreserveNewest" Condition="Exists('$(NativeImportLibrary)')" />
-      <ResolvedFileToPublish Include="$(NativeLibrarySymbols)" RelativePath="$([System.IO.Path]::GetFileName('$(NativeLibrarySymbols)'))" CopyToPublishDirectory="PreserveNewest" Condition="Exists('$(NativeLibrarySymbols)')" />
+      <ResolvedFileToPublish Include="$(NativeLibrarySymbols)" RelativePath="$([System.IO.Path]::GetFileName('$(NativeLibrarySymbols)'))" CopyToPublishDirectory="PreserveNewest" Condition="Exists('$(NativeLibrarySymbols)') And !$([System.IO.Directory]::Exists('$(NativeLibrarySymbols)'))" />
+      <NativeSymbolFiles Include="$(NativeLibrarySymbols)/**" Condition="$([System.IO.Directory]::Exists('$(NativeLibrarySymbols)'))" />
+      <ResolvedFileToPublish Include="@(NativeSymbolFiles)" RelativePath="$([System.IO.Path]::GetFileName('$(NativeLibrarySymbols)'))/%(RecursiveDir)%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
   </Target>
   <ItemGroup>
