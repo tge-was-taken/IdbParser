@@ -28,9 +28,18 @@ public static partial class IdbJsonDump
         options ??= JsonDumpOptions.Default;
         var report = new JsonDumpReport();
         var counting = new CountingStream(output);
+        // Utf8JsonWriter over a Stream keeps all of its output in memory until Flush, so periodic
+        // flushes are what make the dump stream. Without them the whole document is buffered and
+        // heap grows with output size (hundreds of MB on a large database).
         using var writer = new Utf8JsonWriter(counting, new JsonWriterOptions { Indented = options.Indented, SkipValidation = true });
-        WriteDocument(db, writer, options, report);
-        writer.Flush();
+        try
+        {
+            WriteDocument(db, writer, options, report);
+        }
+        finally
+        {
+            writer.Flush();
+        }
         report.BytesWritten = counting.Written;
         return report;
     }
@@ -65,10 +74,10 @@ public static partial class IdbJsonDump
             Guard(writer, report, "id2", "id2", w => WriteId2(w, db, options, report));
 
         if ((options.Sections & JsonDumpSection.Nam) != 0)
-            Guard(writer, report, "nam", "nam", w => WriteNam(w, db, options, report));
+            WriteNam(writer, db, options, report);
 
         if ((options.Sections & JsonDumpSection.Til) != 0)
-            Guard(writer, report, "til", "til", w => WriteTil(w, db, options, report));
+            WriteTil(writer, db, options, report);
 
         if ((options.Sections & JsonDumpSection.Seg) != 0)
             Guard(writer, report, "seg", "seg", w => WriteSeg(w, db, options, report));
@@ -93,6 +102,7 @@ public static partial class IdbJsonDump
             }
             writer.WritePropertyName(name);
             writer.WriteRawValue(buffer.WrittenSpan, skipInputValidation: true);
+            writer.Flush();
         }
         catch (Exception e) when (IsRecoverable(e))
         {
@@ -190,23 +200,58 @@ public static partial class IdbJsonDump
         report.Add("sections", count);
     }
 
+    // One scratch buffer and writer per thread, reused for every record: a fresh pair per record
+    // allocates hundreds of MB across a multi-million record walk. Record sizes are small, so the
+    // buffer settles at the largest record seen.
+    [ThreadStatic] private static ArrayBufferWriter<byte>? recordBuffer;
+    [ThreadStatic] private static Utf8JsonWriter? recordWriter;
+    private const int FlushEveryRecords = 8192;
+    private static int recordsSinceFlush;
+
+    private static void BeginRecord(ArrayBufferWriter<byte> buffer)
+    {
+        buffer.ResetWrittenCount();
+        if (recordWriter is { } pooled)
+            pooled.Reset(buffer);
+        else
+            recordWriter = new Utf8JsonWriter(buffer, new JsonWriterOptions { SkipValidation = true });
+    }
+
+    // Appends the scratch value to the real writer and flushes it every few thousand records.
+    private static void EndRecord(Utf8JsonWriter writer, Utf8JsonWriter scratch, ArrayBufferWriter<byte> buffer)
+    {
+        scratch.Flush();
+        writer.WriteRawValue(buffer.WrittenSpan, skipInputValidation: true);
+        if (++recordsSinceFlush >= FlushEveryRecords)
+        {
+            writer.Flush();
+            recordsSinceFlush = 0;
+        }
+    }
+
+    // A throw can leave the scratch writer mid-object, which Reset cannot recover: drop it.
+    private static void ResetRecordAfterFailure()
+    {
+        recordWriter?.Dispose();
+        recordWriter = null;
+    }
+
     // Buffers one record and appends it only when it completes: a record read that throws is
     // recorded and skipped without leaving the document mid-object.
     private static void TryRecord(Utf8JsonWriter writer, JsonDumpReport report, string section, Action<Utf8JsonWriter> body)
     {
-        var buffer = new ArrayBufferWriter<byte>(256);
+        var buffer = recordBuffer ??= new ArrayBufferWriter<byte>(1024);
+        BeginRecord(buffer);
+        var scratch = recordWriter!;
         try
         {
-            using (var scratch = new Utf8JsonWriter(buffer, new JsonWriterOptions { SkipValidation = true }))
-            {
-                body(scratch);
-                scratch.Flush();
-            }
-            writer.WriteRawValue(buffer.WrittenSpan, skipInputValidation: true);
+            body(scratch);
+            EndRecord(writer, scratch, buffer);
         }
         catch (Exception e) when (IsRecoverable(e))
         {
             report.AddFailure(section, e);
+            ResetRecordAfterFailure();
         }
     }
 
@@ -247,18 +292,16 @@ public static partial class IdbJsonDump
 
         writer.WriteStartArray("records");
         long records = 0;
+        // Spans alias the cursor, so write each record straight through without copying: a
+        // database with tens of millions of records would otherwise allocate two arrays each.
         foreach (var record in tree.EnumerateAll())
         {
-            var key = record.Key.ToArray();
-            var value = record.Value.ToArray();
-            TryRecord(writer, report, "id0.records", w =>
-            {
-                w.WriteStartObject();
-                WriteRaw(w, "key", key, options.RawFormat);
-                WriteRaw(w, "value", value, options.RawFormat);
-                w.WriteEndObject();
-            });
-            records++;
+            writer.WriteStartObject();
+            WriteRaw(writer, "key", record.Key, options.RawFormat);
+            WriteRaw(writer, "value", record.Value, options.RawFormat);
+            writer.WriteEndObject();
+            if (++records % FlushEveryRecords == 0)
+                writer.Flush();
         }
         writer.WriteEndArray();
         report.Add("id0.records", records);
@@ -272,31 +315,43 @@ public static partial class IdbJsonDump
         writer.WriteStartObject("netnodes");
         writer.WriteStartArray("nodes");
         long nodes = 0;
+        var buffer = recordBuffer ??= new ArrayBufferWriter<byte>(1024);
+        Span<char> tag = stackalloc char[1];
         foreach (ulong id in store.EnumerateNodeIds())
         {
             var node = store.GetNode(id);
-            TryRecord(writer, report, "netnodes.nodes", w =>
+            try
             {
-                w.WriteStartObject();
-                w.WriteString("id", FormatAddress(id));
+                BeginRecord(buffer);
+                var scratch = recordWriter!;
+                scratch.WriteStartObject();
+                WriteAddress(scratch, "id", id);
                 if (node.TryGetName(out var name) && !NetnodeStore.IsLongNameReference(name, store.WordSize))
-                    WriteByteString(w, "name", name, options.RawFormat);
-                w.WriteStartArray("records");
+                    WriteByteString(scratch, "name", name, options.RawFormat);
+                scratch.WriteStartArray("records");
                 foreach (var record in node.EnumerateAll())
                 {
-                    w.WriteStartObject();
-                    w.WriteString("tag", ((char)record.Tag).ToString());
+                    tag[0] = (char)record.Tag;
+                    scratch.WriteStartObject();
+                    scratch.WriteString("tag", tag);
                     if (record.HasIndex)
-                        w.WriteString("index", FormatAddress(record.Index));
+                        WriteAddress(scratch, "index", record.Index);
                     else if (!record.SubKey.IsEmpty)
-                        WriteByteString(w, "subKey", record.SubKey, options.RawFormat);
-                    WriteRaw(w, "value", record.Value, options.RawFormat);
-                    w.WriteEndObject();
+                        WriteByteString(scratch, "subKey", record.SubKey, options.RawFormat);
+                    WriteRaw(scratch, "value", record.Value, options.RawFormat);
+                    scratch.WriteEndObject();
                 }
-                w.WriteEndArray();
-                w.WriteEndObject();
-            });
-            nodes++;
+                scratch.WriteEndArray();
+                scratch.WriteEndObject();
+                EndRecord(writer, scratch, buffer);
+            }
+            catch (Exception e) when (IsRecoverable(e))
+            {
+                ResetRecordAfterFailure();
+                report.AddFailure("netnodes.nodes", e);
+            }
+            if (++nodes % FlushEveryRecords == 0)
+                writer.Flush();
         }
         writer.WriteEndArray();
         writer.WriteEndObject();
@@ -368,7 +423,9 @@ public static partial class IdbJsonDump
     private static void WriteNam(Utf8JsonWriter writer, IdbFile db, JsonDumpOptions options, JsonDumpReport report)
     {
         var names = db.Names;
-        writer.WriteStartObject();
+        writer.WriteStartObject("nam");
+        try
+        {
         var header = names.Header;
         writer.WriteStartObject("header");
         writer.WriteNumber("magic", header.Magic);
@@ -385,25 +442,43 @@ public static partial class IdbJsonDump
         foreach (ulong address in names.EnumerateAddresses())
         {
             writer.WriteStartObject();
-            writer.WriteString("address", FormatAddress(address));
+            WriteAddress(writer, "address", address);
             if (names.TryGetName(address, out var name))
                 WriteByteString(writer, "name", name, options.RawFormat);
             writer.WriteEndObject();
-            count++;
+            if (++count % FlushEveryRecords == 0)
+                writer.Flush();
         }
         writer.WriteEndArray();
-        writer.WriteEndObject();
         report.Add("nam.addresses", count);
+        }
+        catch (Exception e) when (IsRecoverable(e))
+        {
+            report.AddFailure("nam", e);
+        }
+        writer.WriteEndObject();
         report.Add("nam", 1);
     }
 
     private static void WriteTil(Utf8JsonWriter writer, IdbFile db, JsonDumpOptions options, JsonDumpReport report)
     {
-        writer.WriteStartObject();
+        writer.WriteStartObject("til");
+        try
+        {
+            WriteTilBody(writer, db, options, report);
+        }
+        catch (Exception e) when (IsRecoverable(e))
+        {
+            report.AddFailure("til", e);
+        }
+        writer.WriteEndObject();
+    }
+
+    private static void WriteTilBody(Utf8JsonWriter writer, IdbFile db, JsonDumpOptions options, JsonDumpReport report)
+    {
         if (db.LocalTypes is not { } til)
         {
             writer.WriteNull("present");
-            writer.WriteEndObject();
             report.Add("til", 0);
             return;
         }
@@ -420,7 +495,6 @@ public static partial class IdbJsonDump
         long types = WriteTilBucket(writer, "types", til.Types, options);
         long symbols = WriteTilBucket(writer, "symbols", til.Symbols, options);
         long macros = WriteTilMacros(writer, "macros", til.Macros, options);
-        writer.WriteEndObject();
         report.Add("til.types", types);
         report.Add("til.symbols", symbols);
         report.Add("til.macros", macros);
@@ -456,7 +530,8 @@ public static partial class IdbJsonDump
             if (entry.IsOpaque)
                 WriteRaw(writer, "raw", entry.Raw, options.RawFormat);
             writer.WriteEndObject();
-            count++;
+            if (++count % FlushEveryRecords == 0)
+                writer.Flush();
         }
         writer.WriteEndArray();
         return count;
@@ -477,7 +552,8 @@ public static partial class IdbJsonDump
             WriteByteString(writer, "name", macro.Name, options.RawFormat);
             WriteByteString(writer, "value", macro.Value, options.RawFormat);
             writer.WriteEndObject();
-            count++;
+            if (++count % FlushEveryRecords == 0)
+                writer.Flush();
         }
         writer.WriteEndArray();
         return count;
@@ -575,6 +651,17 @@ public static partial class IdbJsonDump
     }
 
     private static string FormatAddress(ulong value) => string.Create(null, stackalloc char[18], $"0x{value:x16}");
+
+    // Allocation-free address write: 0x + 16 lowercase hex digits, written from a stack buffer.
+    private static void WriteAddress(Utf8JsonWriter writer, string name, ulong value)
+    {
+        Span<char> text = stackalloc char[18];
+        text[0] = '0';
+        text[1] = 'x';
+        for (int i = 0; i < 16; i++)
+            text[2 + i] = "0123456789abcdef"[(int)(value >> (60 - 4 * i)) & 0xF];
+        writer.WriteString(name, text);
+    }
 }
 
 /// <summary>Counts bytes passing through without copying them, for the report.</summary>
