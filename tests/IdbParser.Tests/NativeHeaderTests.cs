@@ -18,6 +18,7 @@ public partial class NativeHeaderTests
         ["idb_entry_point"] = "EntryPointRecord",
         ["idb_import"] = "ImportRecord",
         ["idb_til_info"] = "TilInfoRecord",
+        ["idb_switch_info"] = "SwitchRecord",
     };
 
     private static readonly Dictionary<string, string> CTypes = new()

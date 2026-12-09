@@ -238,6 +238,28 @@ int main(int argc, char **argv)
     CHECK(idb_get_comment(db, first_function, 0, &text) == IDB_OK);
     CHECK(text != NULL && strcmp(text, "from smoke.c") == 0);
     idb_free(text);
+
+    idb_switch_info sw;
+    uint64_t marks[4];
+    size_t mark_count = 0;
+    uint8_t *type_string = NULL, *field_names = NULL;
+    size_t type_length = 0, names_length = 0;
+    char *declaration = NULL;
+    CHECK(idb_get_switch_info(db, 0xFFFFFFF0u, &sw) == IDB_NOT_FOUND);
+    CHECK(idb_get_switch_marks(db, 0xFFFFFFF0u, marks, 4, &mark_count) == IDB_NOT_FOUND);
+    CHECK(idb_print_address_type(db, 0xFFFFFFF0u, &declaration) == IDB_NOT_FOUND);
+    CHECK(declaration == NULL);
+    CHECK(idb_get_address_type_bytes(db, 0xFFFFFFF0u, &type_string, &type_length, &field_names, &names_length) ==
+          IDB_NOT_FOUND);
+    if (idb_print_address_type(db, first_function, &declaration) == IDB_OK) {
+        CHECK(declaration != NULL && strlen(declaration) > 0);
+        idb_free(declaration);
+        CHECK(idb_get_address_type_bytes(db, first_function, &type_string, &type_length, &field_names,
+                                         &names_length) == IDB_OK);
+        CHECK(type_string != NULL && type_length > 0 && type_string[type_length] == 0);
+        idb_free(type_string);
+        idb_free(field_names);
+    }
     CHECK(idb_close(db) == IDB_OK);
     remove(out);
 

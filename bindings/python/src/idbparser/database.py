@@ -238,6 +238,30 @@ class TilInfo:
 
 
 @dataclass(frozen=True)
+class SwitchInfo:
+    """Switch at an indirect jump. Absent addresses are 0xFFFFFFFFFFFFFFFF."""
+
+    flags: int
+    case_count: int
+    jump_table: int
+    values: int
+    default_jump: int
+    start_address: int
+    jump_case_count: int
+    indirect_low_case: int
+    element_base: int
+    register: int
+    register_data_type: int
+    custom: int
+    version: int
+    expression_address: int
+    marks: tuple[int, ...]
+    element_size: int
+    value_element_size: int
+    shift: int
+
+
+@dataclass(frozen=True)
 class NetnodeRecord:
     tag: str
     index: int | None
@@ -909,6 +933,42 @@ class Database:
             start_ea=field(lib.IDB_HAS_START_EA, record.start_ea),
             main_ea=field(lib.IDB_HAS_MAIN_EA, record.main_ea),
             lflags=field(lib.IDB_HAS_LFLAGS, record.lflags),
+        )
+
+    def get_address_type(self, ea: int) -> str | None:
+        """The function or data item type at ea as a one-line declaration with usercall argument locations, or None."""
+        output = ffi.new("char **")
+        return _take_string(lib.idb_print_address_type(self._require_open(), ea, output), output)
+
+    def get_address_type_bytes(self, ea: int) -> tuple[bytes, bytes] | None:
+        """Stored type string and field names at ea, or None."""
+        type_string, field_names = ffi.new("uint8_t **"), ffi.new("uint8_t **")
+        type_length, names_length = ffi.new("size_t *"), ffi.new("size_t *")
+        status = lib.idb_get_address_type_bytes(self._require_open(), ea, type_string, type_length, field_names, names_length)
+        try:
+            if not check_found(status):
+                return None
+            return _bytes(type_string[0], type_length[0]), _bytes(field_names[0], names_length[0])
+        finally:
+            lib.idb_free(type_string[0])
+            lib.idb_free(field_names[0])
+
+    def get_switch_info(self, ea: int) -> SwitchInfo | None:
+        """The switch at the indirect jump ea, or None."""
+        handle = self._require_open()
+        info = ffi.new("idb_switch_info *")
+        if not check_found(lib.idb_get_switch_info(handle, ea, info)):
+            return None
+        marks = ffi.new("uint64_t[]", max(info.mark_count, 1))
+        count = ffi.new("size_t *")
+        check(lib.idb_get_switch_marks(handle, ea, marks, info.mark_count, count))
+        return SwitchInfo(
+            flags=info.flags, case_count=info.case_count, jump_table=info.jump_table, values=info.values,
+            default_jump=info.default_jump, start_address=info.start_address, jump_case_count=info.jump_case_count,
+            indirect_low_case=info.indirect_low_case, element_base=info.element_base, register=info.reg,
+            register_data_type=info.register_data_type, custom=info.custom, version=info.version,
+            expression_address=info.expression_address, marks=tuple(marks[i] for i in range(count[0])),
+            element_size=info.element_size, value_element_size=info.value_element_size, shift=info.shift,
         )
 
     def write(self, path: PathLike, *, compression: Compression = Compression.KEEP, reencode: bool = False, rebuild_id0: bool = False,

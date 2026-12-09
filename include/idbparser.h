@@ -369,6 +369,39 @@ idb_status idb_btree_seek(idb_btree_cursor *cursor, const uint8_t *key, size_t k
 idb_status idb_btree_record(idb_btree_cursor *cursor, const uint8_t **key, size_t *key_length, const uint8_t **value,
                             size_t *value_length);
 
+/* Types and switches at addresses */
+
+/* One-line declaration with usercall argument locations; IDB_NOT_FOUND when the address has no type. */
+idb_status idb_print_address_type(idb_db *db, uint64_t ea, char **declaration);
+/* Stored type string and field names (no trailing NUL in the lengths); free both with idb_free. */
+idb_status idb_get_address_type_bytes(idb_db *db, uint64_t ea, uint8_t **type_string, size_t *type_string_length,
+                                      uint8_t **field_names, size_t *field_names_length);
+
+typedef struct idb_switch_info {
+    uint64_t jump_table;
+    uint64_t values; /* low case, or the values table when sparse */
+    uint64_t default_jump; /* UINT64_MAX when absent */
+    uint64_t start_address; /* UINT64_MAX when absent */
+    int64_t indirect_low_case;
+    uint64_t element_base;
+    uint64_t custom;
+    uint64_t expression_address; /* UINT64_MAX when absent */
+    uint32_t flags;
+    int32_t case_count;
+    int32_t jump_case_count;
+    int32_t reg;
+    int32_t version;
+    uint32_t mark_count;
+    int32_t element_size;
+    int32_t value_element_size;
+    int32_t shift;
+    uint8_t register_data_type;
+} idb_switch_info;
+
+idb_status idb_get_switch_info(idb_db *db, uint64_t ea, idb_switch_info *info);
+/* Fills up to capacity marks and sets *count to the number of marks. */
+idb_status idb_get_switch_marks(idb_db *db, uint64_t ea, uint64_t *marks, size_t capacity, size_t *count);
+
 /* cdef end */
 
 #ifdef __cplusplus

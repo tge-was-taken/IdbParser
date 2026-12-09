@@ -180,3 +180,26 @@ internal unsafe struct ImportRecord
     public byte* Module;
     public byte* Name;
 }
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct SwitchRecord
+{
+    public ulong JumpTable;
+    public ulong Values;
+    public ulong DefaultJump;
+    public ulong StartAddress;
+    public long IndirectLowCase;
+    public ulong ElementBase;
+    public ulong Custom;
+    public ulong ExpressionAddress;
+    public uint Flags;
+    public int CaseCount;
+    public int JumpCaseCount;
+    public int Register;
+    public int Version;
+    public uint MarkCount;
+    public int ElementSize;
+    public int ValueElementSize;
+    public int Shift;
+    public byte RegisterDataType;
+}
