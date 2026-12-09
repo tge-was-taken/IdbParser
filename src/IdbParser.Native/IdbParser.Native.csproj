@@ -12,13 +12,33 @@
     <!-- Hex bytes. Keeps the gen0 budget, and so the RSS a host process pays, small. -->
     <IlcArg Include="--runtimeopt:GCgen0size=400000" />
   </ItemGroup>
-  <!-- The assembly cannot be named idbparser next to IdbParser, so the published library is renamed. -->
-  <Target Name="RenameNativeLibrary" AfterTargets="Publish" Condition="'$(NativeLib)' == 'Shared'">
+  <!--
+    The assembly cannot be named idbparser next to IdbParser, so the native library gets its name at
+    link time. Renaming it afterwards would leave the old name in the Windows import library and the
+    macOS install name.
+  -->
+  <PropertyGroup>
+    <SharedLibraryInstallName>@rpath/libidbparser.dylib</SharedLibraryInstallName>
+  </PropertyGroup>
+  <Target Name="SetNativeLibraryName" BeforeTargets="SetupProperties" Condition="'$(NativeLib)' == 'Shared'">
     <PropertyGroup>
-      <PublishedLibrary>$(PublishDir)$(NativeBinaryPrefix)$(TargetName)$(NativeBinaryExt)</PublishedLibrary>
-      <RenamedLibrary>$(PublishDir)$(NativeBinaryPrefix)idbparser$(NativeBinaryExt)</RenamedLibrary>
+      <NativeLibraryName>$(NativeBinaryPrefix)idbparser$(NativeBinaryExt)</NativeLibraryName>
+      <NativeBinary>$(NativeOutputPath)$(NativeLibraryName)</NativeBinary>
+      <NativeImportLibrary Condition="'$(NativeImportLibrary)' != ''">$(NativeOutputPath)idbparser.lib</NativeImportLibrary>
+      <_LinkNativeOutputs>$(NativeBinary);$(NativeImportLibrary)</_LinkNativeOutputs>
     </PropertyGroup>
-    <Move SourceFiles="$(PublishedLibrary)" DestinationFiles="$(RenamedLibrary)" Condition="Exists('$(PublishedLibrary)')" />
+  </Target>
+  <Target Name="PublishNativeLibraryName" AfterTargets="NativeCompile" Condition="'$(NativeLib)' == 'Shared'">
+    <PropertyGroup>
+      <NativeLibrarySymbols Condition="'$(OS)' == 'Windows_NT'">$(NativeOutputPath)idbparser.pdb</NativeLibrarySymbols>
+      <NativeLibrarySymbols Condition="'$(OS)' != 'Windows_NT'">$(NativeBinary)$(NativeSymbolExt)</NativeLibrarySymbols>
+    </PropertyGroup>
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="$(NativeBinary)" />
+      <ResolvedFileToPublish Include="$(NativeBinary)" RelativePath="$(NativeLibraryName)" CopyToPublishDirectory="PreserveNewest" />
+      <ResolvedFileToPublish Include="$(NativeImportLibrary)" RelativePath="idbparser.lib" CopyToPublishDirectory="PreserveNewest" Condition="Exists('$(NativeImportLibrary)')" />
+      <ResolvedFileToPublish Include="$(NativeLibrarySymbols)" RelativePath="$([System.IO.Path]::GetFileName('$(NativeLibrarySymbols)'))" CopyToPublishDirectory="PreserveNewest" Condition="Exists('$(NativeLibrarySymbols)')" />
+    </ItemGroup>
   </Target>
   <ItemGroup>
     <ProjectReference Include="../IdbParser/IdbParser.csproj" />
