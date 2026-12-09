@@ -41,6 +41,18 @@ foreach (var named in idb.Names)
     Console.WriteLine($"0x{named.Address:x} {named.GetName()}");
 ```
 
+Types and switches at an address:
+
+```csharp
+Console.WriteLine(idb.PrintAddressType(0x10000));   // __int64 __usercall f@<X0>(_BYTE *a1@<X0>, ...);
+if (idb.TryGetSwitchInfo(0x2AF8, out var sw))
+    Console.WriteLine($"{sw.CaseCount} cases, table 0x{sw.JumpTable:x}");
+```
+
+`idbdump <db> --addr-type EA`, `--addr-types`, `--switch EA` and `--switches` print the same.
+C: `idb_print_address_type`, `idb_get_address_type_bytes`, `idb_get_switch_info`, `idb_get_switch_marks`.
+Python: `Database.get_address_type`, `get_address_type_bytes`, `get_switch_info`.
+
 Edit and write:
 
 ```csharp
@@ -96,6 +108,18 @@ walks in 2.8 s in 63 MiB.
 - `src/IdbParser.Native`, `include/idbparser.h`: C API (Native AOT shared library).
 - `bindings/python`: Python package over the C API. See [bindings/README.md](bindings/README.md).
 - `tests/`, `benchmarks/`.
+
+## Changelog
+
+### Unreleased
+
+- Breaking: `ArgLocation` is redesigned. `Kind`, `Value1`, `Value2` and `Code` are gone. Use
+  `ArgLocationKind Kind` with `Register`, `Register2`, `RegisterOffset`, `Offset`, `IsLongForm`, and
+  `Parts` (`ArgLocationPart(ArgLocation Location, int Offset, int Size)`) for scattered locations.
+  Build one with `ArgLocation.FromRegister`, `FromRegisterPair` or `FromStack`.
+  `FunctionArg.Location` and `FunctionType.ReturnLocation` are `ArgLocation?`.
+- Added `IdbFile.TryGetAddressType`, `GetAddressType`, `TryGetAddressTypeBytes`, `PrintAddressType`,
+  `Registers`, `TryGetSwitchInfo` and `SwitchInfo`, with matching idbdump options, C functions and Python methods.
 
 ## License
 

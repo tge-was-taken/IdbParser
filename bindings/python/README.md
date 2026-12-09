@@ -19,7 +19,9 @@ Collections: `db.segments`, `db.functions`, `db.names`, `db.comments`, `db.items
 (local types), `db.entry_points`, `db.imports`, `db.netnodes`, `db.btree` (raw ID0).
 `idbparser.open_til(path)` opens a standalone `.til` file (iterate types, `find`, `print`, `info`). Iteration uses native cursors; records are
 frozen dataclasses. Errors raise `IdbError` subclasses. `db.save()` writes the edits over the open
-file and reopens it.
+file and reopens it. `db.get_address_type(ea)` prints the type at an address (usercall argument
+locations included), `db.get_address_type_bytes(ea)` returns the stored type string and field names,
+and `db.get_switch_info(ea)` returns a `SwitchInfo` or `None`.
 
 Build and test (Linux and macOS; `build.ps1` on Windows):
 
