@@ -114,4 +114,16 @@ public class TilTests
         byte[] header = [.. "IDATIL"u8, 0x12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01, 0x51, 4, 1, 4, 0];
         return TypeDecoder.Decode(TilHeader.Read(header), Convert.FromHexString(typeHex), Convert.FromHexString(fieldsHex), []);
     }
+
+    [Test]
+    public async Task GetsMemberBitOffsets()
+    {
+        string path = Path.Combine(Samples.IdaTilFolder, "gnuunx64.til");
+        if (!File.Exists(path))
+            Skip.Test($"{path} not found");
+        using var til = TilFile.Open(path);
+        var tm = (UdtType)til.Decode(til.Types[til.Types.IndexOf("tm")]);
+        long[] offsets = TypeLayout.GetMemberBitOffsets(til, tm);
+        await Assert.That(string.Join(",", offsets)).IsEqualTo("0,32,64,96,128,160,192,224,256,320,384");
+    }
 }

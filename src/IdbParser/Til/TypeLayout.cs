@@ -14,6 +14,10 @@ public static class TypeLayout
     /// <summary>Alignment in bytes (at least 1).</summary>
     public static int GetAlignment(TilFile til, TilType type) => GetLayout(til, type, 0).Alignment;
 
+    /// <summary>Bit offset of each member of <paramref name="udt"/>, in member order (0 for every union member).</summary>
+    /// <exception cref="InvalidDataException">A referenced type does not decode.</exception>
+    public static long[] GetMemberBitOffsets(TilFile til, UdtType udt) => GetUdtLayout(til, udt).BitOffsets;
+
     internal struct CachedLayout
     {
         public bool IsSet;
