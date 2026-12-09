@@ -22,10 +22,10 @@ API in [include/idbparser.h](../include/idbparser.h). `python/` wraps it with cf
   used from different threads.
 - Edits stay in memory until `idb_write` writes a new file. It refuses the open file as output.
 
-`include/idbparser.h` is hand-written. `NativeHeaderTests` checks it against the `EntryPoint`
-names, parameter counts and struct layouts in `src/IdbParser.Native`, and `tests/native/run.sh`
-compares it with the exported symbols, then builds and runs `tests/native/smoke.c` (including an
-RSS check over 1000 open and read cycles).
+`include/idbparser.h` is hand-written. `NativeHeaderTests` checks it against the `EntryPoint` names,
+parameter counts and struct layouts in `src/IdbParser.Native`, and `tests/native/run.sh` (`run.ps1`
+on Windows) compares it with the exported symbols, then builds and runs `tests/native/smoke.c`
+(including an RSS check over 1000 open and read cycles).
 
 ## Build
 
@@ -35,12 +35,21 @@ tests/native/run.sh            # publish, check exports, run the C smoke test
 bindings/python/build.sh       # publish, copy into the package, build the wheel
 ```
 
+On Windows (x64, needs Visual Studio or the Build Tools with the C++ workload):
+
+```powershell
+tests\native\run.ps1             # publish, check exports with dumpbin, build smoke.c with cl, run it
+bindings\python\build.ps1        # publish, copy idbparser.dll into the package, build the wheel
+```
+
+The library is `libidbparser.so` on Linux, `idbparser.dll` (with the import library `idbparser.lib`)
+on Windows and `libidbparser.dylib` on macOS. The name is set at link time, so the import library
+and the macOS install name (`@rpath/libidbparser.dylib`) match it.
+
 ## Other platforms
 
-Native AOT does not cross-compile between operating systems: a Windows `idbparser.dll` must be
-published on Windows (MSVC linker) and a macOS `libidbparser.dylib` on macOS (Xcode command line
-tools). Each platform needs its own wheel, built on that platform (for example in CI runners for
-`win-x64`, `osx-arm64`, `osx-x64`, `linux-arm64`) with `-r <rid>` in `build.sh`. Within one OS,
-architectures can be cross-compiled given the target sysroot or toolchain. Linux wheels are tagged
-`linux_x86_64`; PyPI needs a `manylinux` tag, which requires building on an old enough glibc (the
-library needs the glibc of the build machine) and retagging with `auditwheel`.
+Native AOT does not cross-compile between operating systems: `idbparser.dll` is published on
+Windows (MSVC linker) and `libidbparser.dylib` on macOS (Xcode command line tools). Each platform
+needs its own wheel, built on that platform; `.github/workflows/ci.yml` does this on Linux, Windows
+and macOS runners. Within one OS, architectures can be cross-compiled given the target sysroot or
+toolchain. macOS builds are untested.
