@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import gc
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -135,11 +136,33 @@ def test_write_to_open_file_is_refused(fixture_path: Path) -> None:
 
 
 def _rss_kib() -> int:
+    if sys.platform == "win32":
+        return _working_set_kib()
     with open("/proc/self/statm") as f:
         return int(f.read().split()[1]) * 4
 
 
-@pytest.mark.skipif(not Path("/proc/self/statm").exists(), reason="needs /proc")
+def _working_set_kib() -> int:
+    import ctypes
+    from ctypes import wintypes
+
+    class Counters(ctypes.Structure):
+        _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD)] + [
+            (name, ctypes.c_size_t)
+            for name in ("PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage", "QuotaPagedPoolUsage",
+                         "QuotaPeakNonPagedPoolUsage", "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage")
+        ]
+
+    kernel32 = ctypes.windll.kernel32
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.K32GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD]
+    counters = Counters(cb=ctypes.sizeof(Counters))
+    if not kernel32.K32GetProcessMemoryInfo(kernel32.GetCurrentProcess(), ctypes.byref(counters), counters.cb):
+        raise ctypes.WinError()
+    return counters.WorkingSetSize // 1024
+
+
+@pytest.mark.skipif(sys.platform != "win32" and not Path("/proc/self/statm").exists(), reason="needs /proc or Windows")
 def test_open_close_cycles_do_not_leak(fixture_path: Path) -> None:
     def cycle() -> None:
         with idbparser.open(fixture_path) as db:
