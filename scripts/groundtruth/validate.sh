@@ -3,6 +3,8 @@
 # the input as the reference; others write it with idbdump, export a copy in idat, diff vs orig.
 # With "--edit FILE" among the options the reference is IDA's export after applying the same
 # edits itself (ida-edit.sh), and the result also names the files that differ from orig.
+# IDBDUMP may be a Windows idbdump.exe; its paths are then passed as Windows paths. Results go to
+# IDBPARSER_VALIDATE (default $IDBPARSER_WORK/ida-validate).
 set -eu
 db=$1
 name=$2
@@ -13,7 +15,8 @@ repo=$(dirname "$(dirname "$(dirname "$(readlink -f "$0")")")")
 idbdump=${IDBDUMP:-$repo/tools/idbdump/bin/Release/net11.0/idbdump}
 idat="/mnt/c/Program Files/IDA Professional 9.3/idat.exe"
 wintemp=${IDBPARSER_WINTEMP:-/path/to/windows-temp}/idbval-$name-$variant
-dir=$work/ida-validate/$name/$variant
+results=${IDBPARSER_VALIDATE:-$work/ida-validate}
+dir=$results/$name/$variant
 ext=${db##*.}
 edits=
 prev=
@@ -28,7 +31,11 @@ mkdir -p "$dir/export" "$wintemp"
 if [ "$variant" = orig ]; then
     cp "$db" "$dir/db.$ext"
 elif [ ! -f "$dir/db.$ext" ] || [ "${KEEP_DB:-0}" = 0 ]; then
-    DOTNET_ROOT=${DOTNET_ROOT:-$HOME/.dotnet} "$idbdump" "$db" --write "$dir/db.$ext" "$@" \
+    case $idbdump in
+        *.exe) input=$(wslpath -w "$db") output=$(wslpath -w "$dir/db.$ext") ;;
+        *) input=$db output=$dir/db.$ext ;;
+    esac
+    DOTNET_ROOT=${DOTNET_ROOT:-$HOME/.dotnet} "$idbdump" "$input" --write "$output" "$@" \
         > "$dir/write.txt" 2>&1 || { cat "$dir/write.txt"; exit 2; }
 fi
 cp "$dir/db.$ext" "$wintemp/db.$ext"
@@ -53,7 +60,7 @@ problems=$(grep -inE 'corrupt|repair|damag|inconsist|checksum|crc|bad |broken|wr
 [ -f "$dir/export/error.txt" ] && problems="$problems
 export.py: $(tail -1 "$dir/export/error.txt")"
 
-ref=$work/ida-validate/$name/orig/export
+ref=$results/$name/orig/export
 changed=
 if [ -n "$edits" ]; then
     "$repo/scripts/groundtruth/ida-edit.sh" "$db" "$edits" "$dir/ida" > "$dir/ida-edit.txt" 2>&1 || problems="$problems
