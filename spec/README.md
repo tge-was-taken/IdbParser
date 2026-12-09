@@ -1288,6 +1288,7 @@ Encoding rules that reproduce every one of those entries byte for byte
 | enum deltas | 32-bit differences of the unmasked running value: a delta may carry bits above the storage size (w16os2 `MACRO_DMERR_PANEL`, 2-byte enum, delta 0xFFFF....) | V:w16os2, 334 stock types |
 | spoiled prefix | `A0 + n` with n registers when the spoiled bit is set, then `AF` with bfa: the attribute bits >> 1 when they fit in bits 1 to 5, else bfa 0x80 and a de | V:all |
 | field names, comments | one p_string per member or argument in decode order; trailing empty strings are sometimes stored (88 stock entries) and sometimes not | V:all |
+| field names of a function | per argument its name, then the names inside the argument's type; the names inside the return type come last, after all arguments | V:p5r-main 0x1002270 `[result][][a2][][a3]` for `s64 (**f(s64 (**result)(T *), s64 (*a2)(T *), float a3))(T *)` (return type names not stored); V:gnuunx.til `_XETrapSetEventHandler` `[tc][id][pfunc][event][tc][event][tc]` |
 | field comments starting with a byte below 0x20 | tagged values, not text (`05 33 2E`) | V:madame `aes_key_st`, FlawedGrace |
 
 #### IDA output observed

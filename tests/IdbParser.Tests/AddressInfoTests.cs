@@ -122,6 +122,22 @@ public class AddressInfoTests
     }
 
     [Test]
+    public async Task P5rFunctionReturnTypeTakesNoFieldNames()
+    {
+        string p5rMain = Samples.P5rMain;
+        if (!File.Exists(p5rMain))
+            Skip.Test($"{p5rMain} not found");
+        using var idb = IdbFile.Open(p5rMain);
+        var function = (FunctionType)idb.GetAddressType(0x1002270)!;
+        await Assert.That(string.Join(",", function.Args.Select(a => a.Name))).IsEqualTo("result,a2,a3");
+        await Assert.That(idb.PrintAddressType(0x1002270, "f")).IsEqualTo(
+            "__int64 (__fastcall **__fastcall f(__int64 (__fastcall **result)(gfdThJobArg0_10022B0_tag *), " +
+            "__int64 (__fastcall *a2)(gfdThJobArg0_10022B0_tag *), float a3))(gfdThJobArg0_10022B0_tag *);");
+        await Assert.That(idb.TryGetAddressTypeBytes(0x1002270, out _, out var names)).IsTrue();
+        await Assert.That(TypeEncoder.Encode(function).FieldNames.SequenceEqual(names)).IsTrue();
+    }
+
+    [Test]
     public async Task P5rSwitchesMatch()
     {
         string p5rMain = Samples.P5rMain;

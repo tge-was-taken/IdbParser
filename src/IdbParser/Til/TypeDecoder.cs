@@ -13,6 +13,8 @@ internal ref struct TypeDecoder
     private TypeStringReader comments;
     private readonly TilHeader header;
     private int nameCount;
+    // Set while a return type is read without its field names and comments (spec TIL "Coverage", field names).
+    private int returnTypeDepth;
     private int commentCount;
     private int locationDepth;
 
@@ -40,7 +42,7 @@ internal ref struct TypeDecoder
 
     private string? NextName()
     {
-        if (names.IsAtEnd)
+        if (returnTypeDepth > 0 || names.IsAtEnd)
             return null;
         var bytes = names.ReadPString();
         nameCount++;
@@ -51,7 +53,7 @@ internal ref struct TypeDecoder
     private string? NextComment(out byte[]? raw)
     {
         raw = null;
-        if (comments.IsAtEnd)
+        if (returnTypeDepth > 0 || comments.IsAtEnd)
             return null;
         var bytes = comments.ReadPString();
         commentCount++;
@@ -230,7 +232,10 @@ internal ref struct TypeDecoder
         var tah = reader.ReadTah();
         var cc = (CallingConvention)(cm >> 4);
         bool special = cc is CallingConvention.UserVars or CallingConvention.UserPurge or CallingConvention.UserCall;
+        int returnStart = reader.Position;
+        returnTypeDepth++;
         var returnType = ReadLocatedType(special);
+        returnTypeDepth--;
         ArgLocation? returnLocation = null;
         if (special && returnType is not BasicType { Kind: TypeKind.Void })
             returnLocation = ReadArgLocation();
@@ -256,6 +261,11 @@ internal ref struct TypeDecoder
                 args[i] = new FunctionArg(name, type) { Comment = comment, RawComment = rawComment, Location = location, Flags = argFlags };
             }
         }
+        // The return type's names follow the arguments' names: read it again for them.
+        int end = reader.Position;
+        reader.Position = returnStart;
+        returnType = ReadLocatedType(special);
+        reader.Position = end;
         return new FunctionType(cc, returnType, args)
         {
             Method = (CallMethod)flags,

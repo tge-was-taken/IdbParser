@@ -12,13 +12,15 @@ public sealed record EncodedType(byte[] TypeString, byte[] FieldNames, byte[] Fi
 /// </summary>
 public sealed class TypeEncoder
 {
-    private readonly ArrayBufferWriter<byte> type = new();
+    private ArrayBufferWriter<byte> type = new();
     private readonly ArrayBufferWriter<byte> names = new();
     private readonly ArrayBufferWriter<byte> comments = new();
     private readonly List<int> nameEnds = [];
     private readonly List<int> commentEnds = [];
     private int namesEnd;
     private int commentsEnd;
+    // Set while a return type is written without its field names and comments (spec TIL "Coverage", field names).
+    private int returnTypeDepth;
     private readonly Func<string, uint>? getOrdinal;
 
     private TypeEncoder(Func<string, uint>? getOrdinal)
@@ -154,25 +156,33 @@ public sealed class TypeEncoder
         WriteTah(function.Tah);
         var cc = function.CallingConvention;
         bool special = cc is CallingConvention.UserVars or CallingConvention.UserPurge or CallingConvention.UserCall;
+        returnTypeDepth++;
         WriteType(function.ReturnType);
+        returnTypeDepth--;
         if (special && function.ReturnType is not BasicType { Kind: TypeKind.Void })
             WriteArgLocation(function.ReturnLocation ?? default);
-        if (cc == CallingConvention.VoidArg)
-            return;
-        WriteDt(function.Args.Length);
-        foreach (var arg in function.Args)
+        if (cc != CallingConvention.VoidArg)
         {
-            if (arg.Flags != 0)
+            WriteDt(function.Args.Length);
+            foreach (var arg in function.Args)
             {
-                WriteByte(TypeStringReader.FahByte);
-                WriteDe(arg.Flags);
+                if (arg.Flags != 0)
+                {
+                    WriteByte(TypeStringReader.FahByte);
+                    WriteDe(arg.Flags);
+                }
+                WriteName(arg.Name);
+                WriteComment(arg.Comment, arg.RawComment);
+                WriteType(arg.Type);
+                if (special)
+                    WriteArgLocation(arg.Location ?? default);
             }
-            WriteName(arg.Name);
-            WriteComment(arg.Comment, arg.RawComment);
-            WriteType(arg.Type);
-            if (special)
-                WriteArgLocation(arg.Location ?? default);
         }
+        // The return type's names follow the arguments' names; its type bytes are already written.
+        var typeBytes = type;
+        type = new ArrayBufferWriter<byte>();
+        WriteType(function.ReturnType);
+        type = typeBytes;
     }
 
     // Spoiled registers and attribute bits: 0xA0 + n with n registers (sets the spoiled bit),
@@ -468,6 +478,8 @@ public sealed class TypeEncoder
 
     private void WriteName(string? name)
     {
+        if (returnTypeDepth > 0)
+            return;
         WritePString(names, name is null ? [] : Encoding.UTF8.GetBytes(name));
         nameEnds.Add(names.WrittenCount);
         if (name is not null)
@@ -476,6 +488,8 @@ public sealed class TypeEncoder
 
     private void WriteComment(string? comment, byte[]? raw)
     {
+        if (returnTypeDepth > 0)
+            return;
         WritePString(comments, raw ?? (comment is null ? [] : Encoding.UTF8.GetBytes(comment)));
         commentEnds.Add(comments.WrittenCount);
         if (comment is not null || raw is not null)
