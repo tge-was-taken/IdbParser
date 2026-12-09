@@ -2,7 +2,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+#include <psapi.h>
+#else
 #include <unistd.h>
+#endif
 
 #include "idbparser.h"
 
@@ -17,6 +22,25 @@ static int failures;
         }                                                                              \
     } while (0)
 
+#ifdef _WIN32
+static long get_rss_kib(void)
+{
+    PROCESS_MEMORY_COUNTERS counters;
+    if (!GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof counters))
+        return -1;
+    return (long)(counters.WorkingSetSize / 1024);
+}
+#elif defined(__APPLE__)
+#include <mach/mach.h>
+static long get_rss_kib(void)
+{
+    mach_task_basic_info_data_t info;
+    mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+    if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t)&info, &count) != KERN_SUCCESS)
+        return -1;
+    return (long)(info.resident_size / 1024);
+}
+#else
 static long get_rss_kib(void)
 {
     long pages = 0, resident = 0;
@@ -28,6 +52,7 @@ static long get_rss_kib(void)
     fclose(f);
     return resident * (sysconf(_SC_PAGESIZE) / 1024);
 }
+#endif
 
 static void read_entries_imports(idb_db *db)
 {
@@ -195,7 +220,7 @@ int main(int argc, char **argv)
     CHECK(idb_set_comment(db, first_function, "from smoke.c", 0) == IDB_OK);
     char out[4096];
     snprintf(out, sizeof out, "%s/smoke-copy.i64", argv[2]);
-    unlink(out);
+    remove(out);
     CHECK(idb_write(db, out, NULL) == IDB_OK);
 
     /* A cursor outlives its database: calls fail instead of reading unmapped memory. */
@@ -214,7 +239,7 @@ int main(int argc, char **argv)
     CHECK(text != NULL && strcmp(text, "from smoke.c") == 0);
     idb_free(text);
     CHECK(idb_close(db) == IDB_OK);
-    unlink(out);
+    remove(out);
 
     if (cycles > 0) {
         long before = 0;
