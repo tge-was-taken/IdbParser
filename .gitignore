@@ -13,3 +13,11 @@ bindings/python/dist/
 bindings/python/build/
 *.egg-info/
 .pytest_cache/
+packages/
+*.nupkg
+*.snupkg
+*.whl
+venv/
+.venv/
+Directory.Build.props.user
+.env
