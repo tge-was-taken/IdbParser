@@ -23,6 +23,10 @@ internal enum DumpCommand : byte
     AddressNames,
     Comments,
     Flags,
+    AddressType,
+    AddressTypes,
+    Switch,
+    Switches,
     EntryPoints,
     Imports,
     Types,
@@ -85,6 +89,10 @@ internal static class DumpTool
           --nam             named addresses (NAM section) and their names
           --comments        comments and extra lines
           --flags [EA]      ID1 ranges and ID2 entries, or the flags of one address
+          --addr-type EA    type of the function or data item at EA, with argument locations
+          --addr-types      every address that has a type
+          --switch EA       switch info of the indirect jump at EA
+          --switches        every switch
           --entries         entry points
           --imports         imported modules and items
           --types [NAME]    list TIL types, or print one type by name or #ordinal
@@ -262,6 +270,20 @@ internal static class DumpTool
                     command = DumpCommand.Flags;
                     if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
                         argument = args[++i];
+                    break;
+                case "--addr-type" when i + 1 < args.Length:
+                    command = DumpCommand.AddressType;
+                    argument = args[++i];
+                    break;
+                case "--addr-types":
+                    command = DumpCommand.AddressTypes;
+                    break;
+                case "--switch" when i + 1 < args.Length:
+                    command = DumpCommand.Switch;
+                    argument = args[++i];
+                    break;
+                case "--switches":
+                    command = DumpCommand.Switches;
                     break;
                 case "--entries":
                     command = DumpCommand.EntryPoints;

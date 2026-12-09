@@ -28,6 +28,18 @@ internal static class ApiDump
             case DumpCommand.Flags:
                 PrintFlags(idb, output, options);
                 break;
+            case DumpCommand.AddressType:
+                PrintAddressType(idb, output, ParseAddress(options.Argument!));
+                break;
+            case DumpCommand.AddressTypes:
+                PrintAddressTypes(idb, output, options.Limit, options.Cancel);
+                break;
+            case DumpCommand.Switch:
+                PrintSwitch(idb, output, ParseAddress(options.Argument!));
+                break;
+            case DumpCommand.Switches:
+                PrintSwitches(idb, output, options.Limit, options.Cancel);
+                break;
             case DumpCommand.EntryPoints:
                 PrintEntryPoints(idb, output, options.Limit, options.Cancel);
                 break;
@@ -146,6 +158,75 @@ internal static class ApiDump
                 _ => $"post{c.Line}",
             };
             output.WriteLine($"{c.Address:X} {kind} {Escape(c.GetText())}");
+        }
+    }
+
+    private static ulong ParseAddress(string arg) =>
+        ulong.Parse(arg.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? arg[2..] : arg, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+
+    private static List<ulong> GetAddressNodes(IdbFile idb)
+    {
+        var addresses = new List<ulong>();
+        ulong delta = idb.Info.NetDelta;
+        foreach (ulong id in idb.Netnodes.EnumerateNodeIds())
+        {
+            if (id >= idb.Netnodes.InternalNodeBase)
+                break;
+            if (id >= delta)
+                addresses.Add(id - delta);
+        }
+        return addresses;
+    }
+
+    private static void PrintAddressType(IdbFile idb, TextWriter output, ulong ea)
+    {
+        string? declaration = idb.PrintAddressType(ea);
+        output.WriteLine(declaration is null ? $"{ea:X} no type" : $"{ea:X} {declaration}");
+    }
+
+    private static void PrintAddressTypes(IdbFile idb, TextWriter output, long limit, CancellationToken cancel)
+    {
+        long n = 0;
+        foreach (ulong ea in GetAddressNodes(idb))
+        {
+            cancel.ThrowIfCancellationRequested();
+            if (idb.PrintAddressType(ea) is not { } declaration)
+                continue;
+            if (n++ >= limit)
+                break;
+            output.WriteLine($"{ea:X} {declaration}");
+        }
+    }
+
+    private static string Describe(SwitchInfo s) => string.Create(CultureInfo.InvariantCulture,
+        $"flags 0x{(uint)s.Flags:X} cases {s.CaseCount} jumps 0x{s.JumpTable:X} values 0x{s.Values:X} default {Address(s.DefaultJump)} start 0x{s.StartAddress:X} jump cases {s.JumpCaseCount} low case {s.LowCase} element base 0x{s.ElementBase:X} register {s.Register} element size {s.ElementSize} shift {s.Shift}");
+
+    private static string Address(ulong ea) => ea == SwitchInfo.NoAddress ? "none" : $"0x{ea:X}";
+
+    private static void PrintSwitch(IdbFile idb, TextWriter output, ulong ea)
+    {
+        if (!idb.TryGetSwitchInfo(ea, out var s))
+        {
+            output.WriteLine($"{ea:X} no switch");
+            return;
+        }
+        output.WriteLine($"{ea:X} {Describe(s)}");
+        output.WriteLine($"  version {s.Version} value element size {s.ValueElementSize} custom 0x{s.Custom:X} register type {s.RegisterDataType} expression {Address(s.ExpressionAddress)}");
+        if (s.Marks.Length > 0)
+            output.WriteLine($"  marks {string.Join(' ', s.Marks.Select(m => $"0x{m:X}"))}");
+    }
+
+    private static void PrintSwitches(IdbFile idb, TextWriter output, long limit, CancellationToken cancel)
+    {
+        long n = 0;
+        foreach (ulong ea in GetAddressNodes(idb))
+        {
+            cancel.ThrowIfCancellationRequested();
+            if (!idb.TryGetSwitchInfo(ea, out var s))
+                continue;
+            if (n++ >= limit)
+                break;
+            output.WriteLine($"{ea:X} {Describe(s)}");
         }
     }
 
