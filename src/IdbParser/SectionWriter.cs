@@ -136,17 +136,16 @@ internal sealed unsafe partial class SectionWriter : IDisposable
     }
 
     /// <summary>
-    /// Creates a read-write temporary file that is gone once closed: unlinked at once on Unix, where
-    /// the handle and any mapping keep the data alive, and delete-on-close on Windows.
+    /// Creates a read-write temporary file that is deleted at once; the handle and any mapping keep the
+    /// data alive. On Windows the name goes away at once on NTFS (POSIX delete), else when closed.
     /// </summary>
     public static FileStream CreateTempFile(string? directory, string suffix, bool asynchronous)
     {
         string path = Path.Combine(directory ?? Path.GetTempPath(), $"idbparser-{Environment.ProcessId}-{Guid.NewGuid():N}.{suffix}");
         var fileOptions = (OperatingSystem.IsWindows() ? FileOptions.DeleteOnClose : FileOptions.None)
             | (asynchronous ? FileOptions.Asynchronous : FileOptions.None);
-        var stream = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1, fileOptions);
-        if (!OperatingSystem.IsWindows())
-            File.Delete(path);
+        var stream = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Delete, 1, fileOptions);
+        File.Delete(path);
         return stream;
     }
 

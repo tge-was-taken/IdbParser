@@ -26,7 +26,8 @@ internal sealed unsafe partial class MappedFile : IDisposable
 
     public static MappedFile Open(string path)
     {
-        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1, FileOptions.None);
+        // FileShare.Delete lets the file be deleted while mapped on Windows, as on Unix.
+        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.None);
         return Open(stream);
     }
 
@@ -62,18 +63,23 @@ internal sealed unsafe partial class MappedFile : IDisposable
     }
 
     /// <summary>
-    /// Drops the mapped pages from the resident set. The data stays readable: the next access maps it
-    /// again from the OS file cache. No effect on Windows.
+    /// Drops the mapped pages from the resident set (working set on Windows). The data stays readable:
+    /// the next access maps it again from the OS file cache.
     /// </summary>
     public void Release()
     {
-        if (pointer is null || OperatingSystem.IsWindows())
+        if (pointer is null)
             return;
         ReleaseCount++;
         long pageSize = Environment.SystemPageSize;
         long start = (long)pointer & -pageSize;
         long end = ((long)pointer + Length + pageSize - 1) & -pageSize;
-        _ = madvise((void*)start, (nuint)(end - start), MadviseDontNeed);
+        // VirtualUnlock on pages that are not locked removes them from the working set and fails with
+        // ERROR_NOT_LOCKED, which is expected.
+        if (OperatingSystem.IsWindows())
+            _ = VirtualUnlock((void*)start, (nuint)(end - start));
+        else
+            _ = madvise((void*)start, (nuint)(end - start), MadviseDontNeed);
     }
 
     /// <summary>Bytes read after which <see cref="CountRead"/> releases the pages; 0 never.</summary>
@@ -97,8 +103,13 @@ internal sealed unsafe partial class MappedFile : IDisposable
         Release();
     }
 
+    // MADV_DONTNEED is 4 on Linux and Darwin.
     [LibraryImport("libc")]
     private static partial int madvise(void* address, nuint length, int advice);
+
+    [LibraryImport("kernel32")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool VirtualUnlock(void* address, nuint length);
 
     public void Dispose()
     {
