@@ -11,6 +11,10 @@ internal static class Samples
     public const string M507Snapshot = "m507dll.elf_20260914214343.i64";
     public const string NotepadZstd = "np_z.exe.i64";
 
+    /// <summary>til folder of an IDA 9.3 install: IDBPARSER_IDA_TIL, else the default install path.</summary>
+    public static readonly string IdaTilFolder = Environment.GetEnvironmentVariable("IDBPARSER_IDA_TIL")
+        ?? (OperatingSystem.IsWindows() ? @"C:\Program Files\IDA Professional 9.3\til" : "/mnt/c/Program Files/IDA Professional 9.3/til");
+
     public static string GroundTruthFolder => Path.Combine(WorkFolder, "groundtruth");
 
     public static string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures", name);

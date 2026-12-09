@@ -9,8 +9,6 @@ public class RecordEncoderTests
 {
     private const int MaxValueLength = 1024;
 
-    private static readonly string IdaTilFolder =
-        Environment.GetEnvironmentVariable("IDBPARSER_IDA_TIL") ?? "/mnt/c/Program Files/IDA Professional 9.3/til";
 
     public static IEnumerable<string> AllSamples() => Samples.All();
 
@@ -99,7 +97,7 @@ public class RecordEncoderTests
     [MethodDataSource(nameof(StockTils))]
     public async Task StockTilEntriesReencode(string relativePath)
     {
-        string path = Path.Combine(IdaTilFolder, relativePath);
+        string path = Path.Combine(Samples.IdaTilFolder, relativePath);
         if (!File.Exists(path))
             Skip.Test($"{path} not found");
         using var til = TilFile.Open(path);

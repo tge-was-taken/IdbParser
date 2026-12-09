@@ -8,9 +8,6 @@ namespace IdbParser.Tests;
 /// <summary>Compares TIL names, ordinals, sizes and printed declarations with IDA 9.3 (scripts/groundtruth).</summary>
 public partial class TilGroundTruthTests
 {
-    private static readonly string IdaTilFolder =
-        Environment.GetEnvironmentVariable("IDBPARSER_IDA_TIL") ?? "/mnt/c/Program Files/IDA Professional 9.3/til";
-
     [Test]
     [Arguments("np_u")]
     [Arguments("ctdata")]
@@ -33,7 +30,7 @@ public partial class TilGroundTruthTests
         }
         else
         {
-            til.LoadBases([IdaTilFolder]);
+            til.LoadBases([Samples.IdaTilFolder]);
             CompareTypes(til, json.RootElement, byOrdinal: true, diff, truth.IsUpgraded ? accepted : null);
         }
         await Report(sample, diff, accepted);
@@ -49,12 +46,12 @@ public partial class TilGroundTruthTests
         string folder = Path.Combine(Samples.GroundTruthFolder, "til-" + sample);
         if (!File.Exists(Path.Combine(folder, "types.json")))
             Skip.Test($"no ground truth for til-{sample}");
-        string path = file.Contains('/') ? Path.Combine(IdaTilFolder, file) : Samples.Get(file);
+        string path = file.Contains('/') ? Path.Combine(Samples.IdaTilFolder, file) : Samples.Get(file);
         if (!File.Exists(path))
             Skip.Test($"{path} not found");
 
         using var til = TilFile.Open(path);
-        til.LoadBases([IdaTilFolder]);
+        til.LoadBases([Samples.IdaTilFolder]);
         // IDA sizes and prints a loaded TIL with the compiler settings of the host database.
         using (var info = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(folder, "til.json"))))
         {

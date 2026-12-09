@@ -6,9 +6,6 @@ namespace IdbParser.Tests;
 /// <summary>Type strings and TIL sections re-encode to the stored bytes.</summary>
 public class TilEncoderTests
 {
-    private static readonly string IdaTilFolder =
-        Environment.GetEnvironmentVariable("IDBPARSER_IDA_TIL") ?? "/mnt/c/Program Files/IDA Professional 9.3/til";
-
     public static IEnumerable<string> AllSamples() => Samples.All();
 
     public static IEnumerable<string> StockTils() => TilLosslessTests.StockTils();
@@ -35,7 +32,7 @@ public class TilEncoderTests
     [MethodDataSource(nameof(StockTils))]
     public async Task StockTilReencodes(string relativePath)
     {
-        string path = Path.Combine(IdaTilFolder, relativePath);
+        string path = Path.Combine(Samples.IdaTilFolder, relativePath);
         if (!File.Exists(path))
             Skip.Test($"{path} not found");
         using var til = TilFile.Open(path);

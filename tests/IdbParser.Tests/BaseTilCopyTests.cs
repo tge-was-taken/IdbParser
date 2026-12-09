@@ -10,9 +10,6 @@ namespace IdbParser.Tests;
 /// </summary>
 public class BaseTilCopyTests
 {
-    private static readonly string IdaTilFolder =
-        Environment.GetEnvironmentVariable("IDBPARSER_IDA_TIL") ?? "/mnt/c/Program Files/IDA Professional 9.3/til";
-
     private static string Hex(string text) => Convert.ToHexString(Encoding.ASCII.GetBytes(text));
 
     // typedef NAME edited;
@@ -20,12 +17,12 @@ public class BaseTilCopyTests
 
     private static IdbFile Edit(params (uint Ordinal, string Name, string Type, string Fields)[] edits)
     {
-        if (!Directory.Exists(IdaTilFolder))
-            Skip.Test($"{IdaTilFolder} not found");
+        if (!Directory.Exists(Samples.IdaTilFolder))
+            Skip.Test($"{Samples.IdaTilFolder} not found");
         string output = Path.Combine(Path.GetTempPath(), $"basetil-{Guid.NewGuid():N}.i64");
         try
         {
-            using (var idb = IdbFile.Open(Samples.Get("np_u.exe.i64"), new IdbOpenOptions { TilDirectory = IdaTilFolder }))
+            using (var idb = IdbFile.Open(Samples.Get("np_u.exe.i64"), new IdbOpenOptions { TilDirectory = Samples.IdaTilFolder }))
             {
                 foreach (var (ordinal, name, type, fields) in edits)
                 {
@@ -148,7 +145,7 @@ public class BaseTilCopyTests
     [Test]
     public async Task GivenBaseTilsAreSearched()
     {
-        string path = Path.Combine(IdaTilFolder, "pc", "mssdk64_win7.til");
+        string path = Path.Combine(Samples.IdaTilFolder, "pc", "mssdk64_win7.til");
         if (!File.Exists(path))
             Skip.Test($"{path} not found");
         using var baseTil = TilFile.Open(path);
