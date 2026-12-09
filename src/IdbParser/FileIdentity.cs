@@ -39,8 +39,10 @@ internal static unsafe partial class FileIdentity
         if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
             return false;
         // struct stat: Linux (x64, arm64) u64 st_dev at 0; macOS i32 st_dev at 0. st_ino is a u64 at 8 on both.
+        // macOS x64 exports that 64-bit inode layout as stat$INODE64; plain stat there has a 32-bit st_ino.
         byte* buffer = stackalloc byte[512];
-        if (Stat(path, buffer) != 0)
+        bool macX64 = OperatingSystem.IsMacOS() && RuntimeInformation.ProcessArchitecture == Architecture.X64;
+        if ((macX64 ? StatInode64(path, buffer) : Stat(path, buffer)) != 0)
             return false;
         var bytes = new ReadOnlySpan<byte>(buffer, 16);
         ulong device = OperatingSystem.IsMacOS() ? BinaryPrimitives.ReadUInt32LittleEndian(bytes) : BinaryPrimitives.ReadUInt64LittleEndian(bytes);
@@ -64,6 +66,9 @@ internal static unsafe partial class FileIdentity
 
     [LibraryImport("libc", EntryPoint = "stat", StringMarshalling = StringMarshalling.Utf8)]
     private static partial int Stat(string path, byte* buffer);
+
+    [LibraryImport("libc", EntryPoint = "stat$INODE64", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int StatInode64(string path, byte* buffer);
 
     [LibraryImport("kernel32", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
