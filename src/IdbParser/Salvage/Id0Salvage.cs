@@ -64,7 +64,49 @@ internal static class Id0Salvage
         report.Id0RecordsRecovered = records.Count;
         if (report.Id0RecordsStated is { } stated && stated > records.Count)
             report.Add(SalvageFaultKind.RecordsLost, kind, 0x0A, $"header states {stated} records, {records.Count} recovered");
+        RestoreRangeValues(records, report);
         return Write(version.Value, pageSize, records, report);
+    }
+
+    private static readonly (string Name, uint Size64, uint Size32)[] RangeNodes =
+    [
+        ("$ segs", 0xC0, 0x68),
+        ("$ funcs", 0x90, 0x78),
+        ("$ fileregions", 0x18, 0x10),
+        ("$ sourcefiles", 0x18, 0x10),
+        ("$ hidden_ranges", 0x30, 0x28),
+    ];
+
+    /// <summary>Rewrites a lost V value of a range node (spec: Range node value); IDA refuses the database without it.</summary>
+    private static void RestoreRangeValues(SortedDictionary<byte[], byte[]> records, SalvageReport report)
+    {
+        var added = new List<KeyValuePair<byte[], byte[]>>();
+        foreach (var (key, value) in records)
+        {
+            int word = key.Length - 2;
+            if (key[0] != (byte)'.' || key[^1] != (byte)'N' || (word != 4 && word != 8))
+                continue;
+            var name = value.AsSpan().TrimEnd((byte)0);
+            foreach (var node in RangeNodes)
+            {
+                if (!name.SequenceEqual(System.Text.Encoding.ASCII.GetBytes(node.Name)))
+                    continue;
+                byte[] valueKey = [.. key[..^1], (byte)'V'];
+                if (records.ContainsKey(valueKey))
+                    break;
+                var restored = new byte[word == 8 ? 28 : 20];
+                var id = key.AsSpan(1, word);
+                for (int i = 0; i < word; i++)
+                    restored[i] = id[word - 1 - i];
+                BinaryPrimitives.WriteUInt32LittleEndian(restored.AsSpan(word), word == 8 ? node.Size64 : node.Size32);
+                added.Add(new(valueKey, restored));
+                report.Add(SalvageFaultKind.RecordsLost, SectionKind.Id0, 0, $"{node.Name} V value lost; rewritten");
+                break;
+            }
+        }
+        foreach (var (key, value) in added)
+            records[key] = value;
+        report.Id0RecordsRecovered += added.Count;
     }
 
     private static bool IsValidPageSize(int size) => size >= 0x200 && size <= 0x10000 && (size & (size - 1)) == 0;

@@ -437,6 +437,24 @@ options ([rs] `id0/root_info.rs`; SDK `ida.hpp` idainfo field order). These end
 the record in all 36 packed samples (versions 700 to 920, V:all, RecordTests).
 The length-prefixed field is absent in all of them (bit 0x10000 set).
 
+### Range node value (V)
+
+The range nodes `$ segs`, `$ funcs`, `$ fileregions`, `$ sourcefiles` and
+`$ hidden_ranges` carry a V value: the node's own id (word, LE), dd entry size,
+then zeros to 28 bytes (64-bit) or 20 bytes (32-bit). The entry size does not
+depend on the content (V:kernel32-v7.5, V:kernel32-v7.6, I:tiny-u):
+
+| Node | 64-bit | 32-bit |
+|---|---|---|
+| `$ segs` | 0xC0 | 0x68 |
+| `$ funcs` | 0x90 | 0x78 |
+| `$ fileregions` | 0x18 | 0x10 |
+| `$ sourcefiles` | 0x18 | 0x10 |
+| `$ hidden_ranges` | 0x30 | 0x28 |
+
+Without the `$ segs` V record IDA 9.3 refuses the database with "can't find
+range" (I:uc-id0-root-zeroed, where it lived on the zeroed root page).
+
 ### Functions (`N$ funcs`)
 
 Supval per function, index = start address, value = packed record ([rs]
