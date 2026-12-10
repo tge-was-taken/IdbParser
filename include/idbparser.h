@@ -263,6 +263,14 @@ idb_status idb_replace_type(idb_db *db, uint64_t ordinal, const char *name, cons
 idb_status idb_rename_type(idb_db *db, uint64_t ordinal, const char *name);
 idb_status idb_delete_type(idb_db *db, uint64_t ordinal);
 idb_status idb_set_type_alias(idb_db *db, uint64_t source, uint64_t target);
+/* Parses C declarations; parse errors are IDB_ERR_FORMAT with "line:column: message" in idb_last_error.
+   idb_parse_decl returns the last type the text declares, encoded as idb_add_type takes it; db may be
+   NULL (then names are not looked up and argument locations are refused). Free the outputs with idb_free. */
+idb_status idb_parse_decl(idb_db *db, const char *text, char **name, uint8_t **type_string, size_t *type_string_length,
+                          uint8_t **field_names, size_t *field_names_length, uint8_t **field_comments,
+                          size_t *field_comments_length);
+/* Adds every type the declarations declare as a local type, in order; free the ordinals with idb_free. */
+idb_status idb_types_add_decl(idb_db *db, const char *text, uint64_t **ordinals, size_t *count);
 
 /* Entry points and imports. Strings stay valid until the cursor's next call. */
 

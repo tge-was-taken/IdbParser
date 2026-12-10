@@ -209,6 +209,34 @@ class LocalType:
 
 
 @dataclass(frozen=True)
+class ParsedType:
+    """A type from a C declaration, encoded as LocalTypes.add takes it."""
+
+    name: str
+    type_string: bytes
+    field_names: bytes
+    field_comments: bytes
+
+
+def _parse_decl(handle: Any, text: str) -> ParsedType:
+    name = ffi.new("char **")
+    outputs = [ffi.new("uint8_t **") for _ in range(3)]
+    lengths = [ffi.new("size_t *") for _ in range(3)]
+    try:
+        check(lib.idb_parse_decl(handle, _encode(text), name, outputs[0], lengths[0], outputs[1], lengths[1], outputs[2], lengths[2]))
+        return ParsedType(_decode(name[0]) or "", *(_bytes(o[0], n[0]) for o, n in zip(outputs, lengths)))
+    finally:
+        lib.idb_free(name[0])
+        for output in outputs:
+            lib.idb_free(output[0])
+
+
+def parse_decl(text: str) -> ParsedType:
+    """Parses C declarations and returns the last type they declare, without a database's types or registers."""
+    return _parse_decl(ffi.NULL, text)
+
+
+@dataclass(frozen=True)
 class EntryPoint:
     ordinal: int
     address: int
@@ -535,6 +563,20 @@ class LocalTypes:
         check(lib.idb_add_type(self._db._require_open(), _encode(name), type_string, len(type_string), field_names, len(field_names),
                                field_comments, len(field_comments), _optional(comment), ordinal))
         return int(ordinal[0])
+
+    def add_decl(self, text: str) -> list[int]:
+        """Adds every type the C declarations in text declare; returns their ordinals in order."""
+        ordinals = ffi.new("uint64_t **")
+        count = ffi.new("size_t *")
+        check(lib.idb_types_add_decl(self._db._require_open(), _encode(text), ordinals, count))
+        try:
+            return [int(ordinals[0][i]) for i in range(count[0])]
+        finally:
+            lib.idb_free(ordinals[0])
+
+    def parse_decl(self, text: str) -> ParsedType:
+        """Parses C declarations with this database's types and registers; returns the last type they declare."""
+        return _parse_decl(self._db._require_open(), text)
 
     def replace(self, ordinal: int, name: str, type_string: bytes, field_names: bytes = b"", field_comments: bytes = b"",
                 comment: str | None = None) -> None:

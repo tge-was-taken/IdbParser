@@ -215,6 +215,27 @@ int main(int argc, char **argv)
     CHECK(root == info.root_node_id);
     CHECK(idb_netnode_get_altval(db, root, 'A', 0x12345678, &value) == IDB_NOT_FOUND);
 
+    /* C declarations. */
+    char *decl_name = NULL;
+    uint8_t *decl_type = NULL, *decl_fields = NULL, *decl_comments = NULL;
+    size_t decl_type_length = 0, decl_fields_length = 0, decl_comments_length = 0;
+    CHECK(idb_parse_decl(NULL, "struct smoke_s { int a; };", &decl_name, &decl_type, &decl_type_length, &decl_fields,
+                         &decl_fields_length, &decl_comments, &decl_comments_length) == IDB_OK);
+    CHECK(strcmp(decl_name, "smoke_s") == 0 && decl_type_length > 0 && decl_fields_length == 2);
+    idb_free(decl_name);
+    idb_free(decl_type);
+    idb_free(decl_fields);
+    idb_free(decl_comments);
+    CHECK(idb_parse_decl(NULL, "struct {", &decl_name, &decl_type, &decl_type_length, &decl_fields, &decl_fields_length,
+                         &decl_comments, &decl_comments_length) == IDB_ERR_FORMAT);
+    CHECK(strncmp(idb_last_error(), "1:9:", 4) == 0);
+    uint64_t *ordinals = NULL;
+    size_t ordinal_count = 0;
+    if (idb_types_add_decl(db, "typedef int smoke_t; typedef smoke_t *smoke_p;", &ordinals, &ordinal_count) == IDB_OK) {
+        CHECK(ordinal_count == 2);
+        idb_free(ordinals);
+    }
+
     /* Edit, write, reopen. */
     CHECK(idb_set_name(db, first_function, "smoke_renamed") == IDB_OK);
     CHECK(idb_set_comment(db, first_function, "from smoke.c", 0) == IDB_OK);

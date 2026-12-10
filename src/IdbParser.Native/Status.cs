@@ -41,7 +41,7 @@ internal static unsafe class Errors
         HandleException or ObjectDisposedException => Status.Handle,
         KeyNotFoundException => Status.NotFound,
         ArgumentException => Status.Argument,
-        InvalidDataException or DecoderFallbackException => Status.Format,
+        InvalidDataException or DecoderFallbackException or FormatException => Status.Format,
         IOException or UnauthorizedAccessException => Status.IO,
         NotSupportedException => Status.Unsupported,
         InvalidOperationException => Status.State,

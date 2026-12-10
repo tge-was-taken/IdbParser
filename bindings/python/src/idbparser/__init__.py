@@ -19,6 +19,7 @@ from .database import (
     Name,
     Netnode,
     NetnodeRecord,
+    ParsedType,
     SeekMode,
     Segment,
     SwitchInfo,
@@ -26,6 +27,7 @@ from .database import (
     TilInfo,
     open,
     open_til,
+    parse_decl,
 )
 from .errors import IdbArgumentError, IdbError, IdbFormatError, IdbIOError, IdbStateError, IdbUnsupportedError
 
@@ -55,6 +57,7 @@ __all__ = [
     "Name",
     "Netnode",
     "NetnodeRecord",
+    "ParsedType",
     "SeekMode",
     "Segment",
     "SwitchInfo",
@@ -62,4 +65,5 @@ __all__ = [
     "TilInfo",
     "open",
     "open_til",
+    "parse_decl",
 ]
