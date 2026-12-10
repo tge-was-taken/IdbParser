@@ -347,6 +347,9 @@ public sealed class UdtType(bool isUnion, UdtMember[] members) : TilType
     public long FixedSize { get; init; } = -1;
 
     public bool IsFixed => (Attributes & UdtFixed) != 0;
+
+    /// <summary>Decoded from the TIL entry named <c>__n128</c>, which IDA aligns by name.</summary>
+    internal bool IsNamedN128 { get; set; }
 }
 
 public sealed class EnumMember(string? name, ulong value) : TypeMember(name)

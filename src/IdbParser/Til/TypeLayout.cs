@@ -66,11 +66,7 @@ public static class TypeLayout
         ref var slot = ref owner.GetLayoutSlot(index);
         if (Volatile.Read(ref slot.IsSet))
             return slot.Value;
-        var type = owner.PeekType(index);
-        var layout = GetLayout(owner, type, depth + 1);
-        // IDA aligns the struct named __n128 to 16 whatever its type bits declare.
-        if (type is UdtType && layout.Alignment < 16 && owner.Types.GetName(index).SequenceEqual("__n128"u8))
-            layout = layout with { Alignment = 16 };
+        var layout = GetLayout(owner, owner.PeekType(index), depth + 1);
         slot.Value = layout;
         Volatile.Write(ref slot.IsSet, true);
         return layout;
@@ -190,6 +186,9 @@ public static class TypeLayout
             total = udt.FixedSize;
         else if (udt.Members.Length > 0)
             total = AlignUp(total, maxAlign);
+        // IDA aligns a 16-byte struct or union named __n128 to 16 whatever its type bits declare.
+        if (udt.IsNamedN128 && total == 16)
+            maxAlign = 16;
         return new UdtLayout(total, maxAlign, offsets);
     }
 

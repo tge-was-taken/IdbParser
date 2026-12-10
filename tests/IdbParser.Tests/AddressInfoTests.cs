@@ -159,10 +159,26 @@ public class AddressInfoTests
             Skip.Test($"{p5rMain} not found");
         using var idb = IdbFile.Open(p5rMain);
         var til = idb.LocalTypes!;
-        foreach (var (name, expected) in new[] { ("__n128", 16), ("int8x16_t", 16), ("__n64", 8) })
+        string[] quadNames =
+        [
+            "__n128", "int8x16_t", "int16x8_t", "int32x4_t", "int64x2_t", "uint8x16_t", "uint16x8_t", "uint32x4_t",
+            "uint64x2_t", "poly8x16_t", "poly16x8_t", "float16x8_t", "float32x4_t", "float64x2_t", "poly128_t",
+        ];
+        var expected = quadNames.Select(name => (name, 16)).Append(("__n64", 8)).Append(("int8x8_t", 8));
+        foreach (var (name, align) in expected)
         {
             var reference = new ReferenceType(ReferenceKind.Typedef, name, 0);
-            await Assert.That(TypeLayout.GetAlignment(til, reference)).IsEqualTo(expected);
+            await Assert.That(TypeLayout.GetAlignment(til, reference)).IsEqualTo(align);
+            // Through the typedef chain to the union itself, as a caller laying out the UDT directly does.
+            TilType type = reference;
+            var owner = til;
+            while (type is ReferenceType r && owner.TryResolve(r, out var next, out int index))
+            {
+                owner = next;
+                type = owner.GetType(index);
+            }
+            await Assert.That(type).IsTypeOf<UdtType>();
+            await Assert.That(TypeLayout.GetAlignment(owner, type)).IsEqualTo(align);
         }
     }
 

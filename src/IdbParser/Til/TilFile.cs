@@ -262,7 +262,8 @@ public sealed unsafe class TilFile : IDisposable
     }
 
     /// <summary>Decodes an entry of this TIL (symbol or type).</summary>
-    public TilType Decode(TilEntry entry) => TypeDecoder.Decode(Header, entry.TypeString, entry.FieldNames, entry.FieldComments);
+    public TilType Decode(TilEntry entry) =>
+        MarkN128(entry, TypeDecoder.Decode(Header, entry.TypeString, entry.FieldNames, entry.FieldComments));
 
     /// <summary>Decodes a serialized type (type string, field names, field comments) with this TIL's header.</summary>
     public TilType Decode(ReadOnlySpan<byte> type, ReadOnlySpan<byte> fieldNames, ReadOnlySpan<byte> fieldComments) =>
@@ -270,7 +271,14 @@ public sealed unsafe class TilFile : IDisposable
 
     /// <summary>Decodes an entry and reports how many bytes of each part the decoder consumed.</summary>
     public TilType Decode(TilEntry entry, out DecodedLengths consumed) =>
-        TypeDecoder.Decode(Header, entry.TypeString, entry.FieldNames, entry.FieldComments, out consumed);
+        MarkN128(entry, TypeDecoder.Decode(Header, entry.TypeString, entry.FieldNames, entry.FieldComments, out consumed));
+
+    private static TilType MarkN128(TilEntry entry, TilType type)
+    {
+        if (type is UdtType udt && entry.Name.SequenceEqual("__n128"u8))
+            udt.IsNamedN128 = true;
+        return type;
+    }
 
     /// <summary>Finds a named type here, then in the bases.</summary>
     public bool TryFindType(ReadOnlySpan<byte> name, out TilFile owner, out int index)

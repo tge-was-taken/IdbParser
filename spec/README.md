@@ -1276,7 +1276,13 @@ argument of 0x2208138 `__int64 (*)(__int64, __int64, long double)` as 16
 `__n64` and `__n128` both store SDACL `D1` (declared alignment 8), IDA 9.3 gives
 `__n64` effalign 8 and `__n128` effalign 16, and the same type string and field
 names saved under another name get effalign 8 (I:p5r-main copy, IDAPython
-`udt_type_data_t.effalign`). TypeLayout follows IDA: a struct named exactly `__n128` aligns to 16, and typedefs of it inherit that.
+`udt_type_data_t.effalign`). The alignment follows the name, not the ordinal: renaming
+ordinal 55 from `__n128` drops it and its typedefs (`int8x16_t` and the other 13 q-register
+NEON typedefs) to 8, while any new 16-byte struct or union named `__n128` gets 16, even
+`struct { char a[16]; }`. A `__n128` of another size keeps its natural alignment (8, 12, 24
+and 32 bytes tried) (I:p5r-main copy, IDAPython `parse_decls` and `tinfo_t.rename_type`).
+TypeLayout aligns a 16-byte UDT decoded from the entry named `__n128` to 16, whether reached
+by reference or laid out directly.
 
 #### Coverage
 
