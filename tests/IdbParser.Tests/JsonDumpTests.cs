@@ -8,6 +8,8 @@ using IdbParser.Json;
 namespace IdbParser.Tests;
 
 /// <summary>The JSON dump is valid, lossless, deterministic, bounded in memory and does not block async.</summary>
+// Several tests hold a full dump of a large sample in memory; run them one at a time.
+[NotInParallel(nameof(JsonDumpTests))]
 public class JsonDumpTests
 {
     // These samples decode the most structure, so the parity checks cover every typed table.
