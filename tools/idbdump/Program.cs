@@ -55,6 +55,9 @@ internal sealed record DumpOptions(string Path, DumpCommand Command, string? Arg
     /// <summary>Edit script applied after open, before the command.</summary>
     public string? EditScript { get; init; }
 
+    /// <summary>C declarations added as local types after open, before the command.</summary>
+    public string? DeclarationsPath { get; init; }
+
     /// <summary>Output path for --json; null writes to stdout.</summary>
     public string? JsonOutput { get; init; }
 
@@ -135,6 +138,7 @@ internal static class DumpTool
           --salvage-report PATH  with --salvage: also write the report to PATH
           --header-version V  with --pack: 910 (default) or 6
           --edit FILE       apply an edit script first (see scripts/groundtruth/edits.py)
+          --add-decls FILE  add the types C declarations in FILE declare as local types first
           --release-mib N   drop mapped pages from RSS after N MiB read (default 64, 0 never)
           --progress        print progress of decompression, writes, checksums and page walks to stderr
           --json            dump every section and record as JSON to stdout (or -o FILE)
@@ -209,6 +213,8 @@ internal static class DumpTool
             using var idb = await IdbFile.OpenAsync(options.Path, new IdbOpenOptions { TempDirectory = options.TempDirectory, TilDirectory = options.TilDirectory, PageReleaseInterval = options.PageReleaseInterval }, progress, options.Cancel).ConfigureAwait(false);
             if (options.EditScript is not null)
                 Console.Error.WriteLine($"applied {EditScript.Apply(idb, options.EditScript)} edits");
+            if (options.DeclarationsPath is not null)
+                Console.Error.WriteLine($"added {idb.Types.AddDeclarations(await File.ReadAllTextAsync(options.DeclarationsPath, options.Cancel).ConfigureAwait(false)).Length} types");
             switch (options.Command)
             {
                 case DumpCommand.Summary:
@@ -264,6 +270,12 @@ internal static class DumpTool
             Console.Error.WriteLine($"{options.Path}: cancelled");
             return CancelledExitCode;
         }
+        catch (IdbParser.Til.DeclarationParseException e)
+        {
+            output.Flush();
+            Console.Error.WriteLine($"{options.DeclarationsPath}:{e.Message}");
+            return 1;
+        }
         catch (Exception e) when (e is InvalidDataException or NotSupportedException or IOException or InvalidOperationException or ArgumentException)
         {
             output.Flush();
@@ -293,6 +305,7 @@ internal static class DumpTool
         bool showProgress = false;
         long releaseInterval = IdbOpenOptions.Default.PageReleaseInterval;
         string? editScript = null;
+        string? declarationsPath = null;
         string? jsonOutput = null;
         var jsonOptions = IdbParser.Json.JsonDumpOptions.Default;
         var pack = new IdbPackOptions();
@@ -458,6 +471,9 @@ internal static class DumpTool
                 case "--edit" when i + 1 < args.Length:
                     editScript = args[++i];
                     break;
+                case "--add-decls" when i + 1 < args.Length:
+                    declarationsPath = args[++i];
+                    break;
                 case "--json":
                     command = DumpCommand.Json;
                     break;
@@ -486,7 +502,7 @@ internal static class DumpTool
                     return null;
             }
         }
-        return new DumpOptions(path, command, argument, limit, temp, tilFolder) { Write = write, Pack = pack, ShowProgress = showProgress, EditScript = editScript, PageReleaseInterval = releaseInterval, JsonOutput = jsonOutput, JsonOptions = jsonOptions, RepairOutput = repairOutput, SalvageReportPath = salvageReport };
+        return new DumpOptions(path, command, argument, limit, temp, tilFolder) { Write = write, Pack = pack, ShowProgress = showProgress, EditScript = editScript, DeclarationsPath = declarationsPath, PageReleaseInterval = releaseInterval, JsonOutput = jsonOutput, JsonOptions = jsonOptions, RepairOutput = repairOutput, SalvageReportPath = salvageReport };
     }
 
     private static IdbParser.Json.JsonDumpSection ParseSections(string list)

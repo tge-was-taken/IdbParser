@@ -124,7 +124,7 @@ public sealed class DeclarationParser
             var declarator = ParseDeclarator(DeclaratorContext.Top);
             if (declarator.Name is null)
                 throw Error("declaration has no name", start);
-            var type = declarator.Apply(spec.Type);
+            var type = spec.ApplyHead(declarator.Apply(spec.Type));
             if (spec.IsStatic && type is FunctionType function)
                 type = Rebuild(function, null, FunctionAttributes.Static);
             // typedef struct foo {...} foo; names the struct once.
@@ -155,6 +155,12 @@ public sealed class DeclarationParser
 
         public bool IsAnonymousBody { get; init; }
         public int Alignment { get; init; }
+
+        /// <summary>Calling convention and attributes written before the type.</summary>
+        public FunctionHead Head { get; init; }
+
+        public TilType ApplyHead(TilType type) =>
+            !Head.IsEmpty && type is FunctionType function ? Rebuild(function, Head.Convention, Head.Attributes) : type;
     }
 
     private static readonly HashSet<string> Ignored =
@@ -172,6 +178,7 @@ public sealed class DeclarationParser
         Func<bool, bool, TilType>? make = null;
         string? tagName = null;
         bool anonymousBody = false;
+        var head = new FunctionHead(null, FunctionAttributes.None);
         var start = Peek;
         while (true)
         {
@@ -225,6 +232,17 @@ public sealed class DeclarationParser
                         goto done;
                     if (Ignored.Contains(word))
                         break;
+                    // "__noreturn void f();": function attributes before the return type.
+                    if (!typeSeen && GetCallingConvention(word) is { } leadingConvention)
+                    {
+                        head = head with { Convention = leadingConvention };
+                        break;
+                    }
+                    if (!typeSeen && word is "__noreturn" or "__pure")
+                    {
+                        head = head with { Attributes = head.Attributes | (word == "__pure" ? FunctionAttributes.Pure : FunctionAttributes.NoReturn) };
+                        break;
+                    }
                     if (IsBuiltinName(word))
                     {
                         if (baseName is not null || make is not null)
@@ -264,6 +282,7 @@ public sealed class DeclarationParser
             TagName = tagName,
             IsAnonymousBody = anonymousBody,
             Alignment = alignment,
+            Head = head,
         };
     }
 
@@ -320,6 +339,9 @@ public sealed class DeclarationParser
                 throw Error($"short or long with '{name}'", at);
             var header = til?.Header;
             int size = shortCount > 0 ? header?.SizeShort ?? 2 : longCount == 1 ? header?.SizeLong ?? 4 : header?.SizeLongLong ?? 8;
+            // IDA stores a long of the int size as int.
+            if (longCount == 1 && size == GetIntSize())
+                return new BasicType(TypeKind.Integer, 0) { IsInt = true, Sign = sign, IsConst = c, IsVolatile = v };
             return Integer(size);
         }
         switch (name)
@@ -608,7 +630,7 @@ public sealed class DeclarationParser
             while (true)
             {
                 var declarator = ParseDeclarator(DeclaratorContext.Member);
-                var type = declarator.Apply(spec.Type);
+                var type = spec.ApplyHead(declarator.Apply(spec.Type));
                 if (Accept(":"))
                     type = MakeBitfield(type, (int)ParseConstant([]));
                 var repr = ParseRepr();
@@ -924,7 +946,27 @@ public sealed class DeclarationParser
         Closure = template.Closure,
         IsConst = template.IsConst,
         IsVolatile = template.IsVolatile,
+        Tah = template.Tah,
     };
+
+    // Pointer TAH: the modifier in bits 5-6, and the original declaration of an array argument.
+    private static TypeAttributes GetPointerAttributes(PointerModifier modifier, TypeAttribute[]? extras = null) =>
+        new((uint)modifier << 5, extras);
+
+    // Attribute numbers are 0xAC then a dd value with its zero bytes stored as 0xAC.
+    private static byte[] EncodeAttributeNumber(uint value)
+    {
+        Span<byte> buffer = stackalloc byte[PackedWriter.MaxDdLength];
+        var writer = new PackedWriter(buffer);
+        writer.WriteDd(value);
+        byte[] result = [0xAC, .. writer.Written];
+        for (int i = 1; i < result.Length; i++)
+        {
+            if (result[i] == 0)
+                result[i] = 0xAC;
+        }
+        return result;
+    }
 
     private static readonly BasicType ClosureType = new(TypeKind.Void, 0);
 
@@ -1093,6 +1135,7 @@ public sealed class DeclarationParser
             Closure = closure ? ClosureType : null,
             IsConst = isConst,
             IsVolatile = isVolatile,
+            Tah = GetPointerAttributes(modifier),
         };
     }
 
@@ -1161,16 +1204,28 @@ public sealed class DeclarationParser
         ArgLocation? location = null;
         if (Peek.Kind == TokenKind.Location)
             location = ParseLocation(Next());
-        var type = declarator.Apply(spec.Type);
+        var type = spec.ApplyHead(declarator.Apply(spec.Type));
         uint flags = declarator.IsHidden ? FunctionArg.HiddenFlag : 0;
         if (type is ArrayType array)
         {
-            type = new PointerType(array.Element) { OriginalArrayCount = array.Count, IsConst = array.IsConst, IsVolatile = array.IsVolatile };
+            type = new PointerType(array.Element)
+            {
+                OriginalArrayCount = array.Count,
+                IsConst = array.IsConst,
+                IsVolatile = array.IsVolatile,
+                Tah = GetPointerAttributes(PointerModifier.None, [new TypeAttribute("__org_arrdim", EncodeAttributeNumber(array.Count))]),
+            };
             flags |= FunctionArg.ArrayFlag;
         }
         else if (type is ReferenceType { ReferenceKind: ReferenceKind.Typedef, Name: { } typedefName } reference && Resolve(reference) is ArrayType typedefArray)
         {
-            type = new PointerType(typedefArray.Element) { OriginalTypedef = typedefName, IsConst = reference.IsConst, IsVolatile = reference.IsVolatile };
+            type = new PointerType(typedefArray.Element)
+            {
+                OriginalTypedef = typedefName,
+                IsConst = reference.IsConst,
+                IsVolatile = reference.IsVolatile,
+                Tah = GetPointerAttributes(PointerModifier.None, [new TypeAttribute("__org_typedef", System.Text.Encoding.UTF8.GetBytes(typedefName))]),
+            };
             flags |= FunctionArg.ArrayFlag;
         }
         return new FunctionArg(declarator.Name, type) { Location = location, Flags = flags };
