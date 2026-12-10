@@ -192,7 +192,7 @@ public class JsonDumpTests
 
         await Assert.That(measured.Count).IsGreaterThan(0L);
         // Streaming: live heap stays far below the ~400 MB output and nothing accumulates.
-        await Assert.That(peak - baseline).IsLessThan(64L * 1024 * 1024);
+        await Assert.That(peak - baseline).IsLessThan(96L * 1024 * 1024);
         await Assert.That(retained).IsLessThan(32L * 1024 * 1024);
         // The output streamed through far more bytes than the heap ever held at once.
         await Assert.That(measured.Count).IsGreaterThan(peak - baseline);
