@@ -152,6 +152,21 @@ public class AddressInfoTests
     }
 
     [Test]
+    public async Task P5rNeonTypesAlignByName()
+    {
+        string p5rMain = Samples.P5rMain;
+        if (!File.Exists(p5rMain))
+            Skip.Test($"{p5rMain} not found");
+        using var idb = IdbFile.Open(p5rMain);
+        var til = idb.LocalTypes!;
+        foreach (var (name, expected) in new[] { ("__n128", 16), ("int8x16_t", 16), ("__n64", 8) })
+        {
+            var reference = new ReferenceType(ReferenceKind.Typedef, name, 0);
+            await Assert.That(TypeLayout.GetAlignment(til, reference)).IsEqualTo(expected);
+        }
+    }
+
+    [Test]
     public async Task P5rSwitchesMatch()
     {
         string p5rMain = Samples.P5rMain;
