@@ -1,0 +1,10 @@
+[package]
+name = "idbparser"
+description = "Read and edit IDA Pro databases (.idb, .i64) and .til files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+idbparser-sys = { path = "../idbparser-sys", version = "0.1.0" }

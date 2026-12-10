@@ -21,3 +21,5 @@ venv/
 .venv/
 Directory.Build.props.user
 .env
+bindings/rust/target/
+bindings/rust/Cargo.lock

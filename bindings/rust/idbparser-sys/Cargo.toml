@@ -1,0 +1,9 @@
+[package]
+name = "idbparser-sys"
+description = "Raw FFI bindings to libidbparser, a reader and writer for IDA Pro databases"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+links = "idbparser"
+build = "build.rs"
