@@ -14,7 +14,7 @@ internal static class Samples
     public static string GroundTruthFolder =>
         Config.WorkFolder is { } work ? Path.Combine(work, "groundtruth") : Skip("IDBPARSER_SAMPLES is not set");
 
-    public static string P5rMain => Config.P5rMain ?? Skip("IDBPARSER_P5R_MAIN is not set");
+    public static string P5rMain => Path.Combine(GroundTruthFolder, "p5r-main", "db.i64");
 
     /// <summary>Relative paths of the .til files in the IDA til folder, or a placeholder that skips.</summary>
     public static IEnumerable<string> GetStockTils() =>

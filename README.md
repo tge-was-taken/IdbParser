@@ -170,7 +170,7 @@ environment variables or in an untracked `Directory.Build.props.user` next to `I
 | `IDBPARSER_SAMPLES` | `IdbParserSamples` | sample `.idb`, `.i64` and `.til` files |
 | `IDBPARSER_WORK` | `IdbParserWork` | `groundtruth/` and `refs/` (default: parent of the samples folder) |
 | `IDBPARSER_IDA_TIL` | `IdbParserIdaTil` | the `til` folder of an IDA 9.3 install |
-| `IDBPARSER_P5R_MAIN` | `IdbParserP5rMain` | the p5r-main database |
+| `IDBPARSER_P5R_MAIN` | `IdbParserP5rMain` | the live p5r-main database, only read by `scripts/groundtruth/export_p5r.sh` |
 
 ```xml
 <Project>
@@ -181,6 +181,8 @@ environment variables or in an untracked `Directory.Build.props.user` next to `I
 ```
 
 The Python tests and `tests/native/run.sh` read the same settings.
+
+The p5r-main tests open the snapshot `groundtruth/p5r-main/db.i64`; refresh it and its TSVs with `IDBPARSER_IDAT=... IDBPARSER_WINTEMP=... scripts/groundtruth/export_p5r.sh`.
 
 ## Part files
 
