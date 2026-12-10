@@ -93,6 +93,100 @@ public sealed class RegisterNames
 
     private static string GetArmVectorPrefix(int size) => size switch { 1 => "B", 2 => "H", 4 => "S", 8 => "D", _ => "Q" };
 
+    private Dictionary<string, (int Register, int Size)>? registersByName;
+
+    /// <summary>Register number and size in bytes (0 when the name has no size) of a name <see cref="GetName"/> returns, or "R" + number.</summary>
+    public bool TryParseRegister(string name, out int register, out int size)
+    {
+        if (registersByName is null)
+        {
+            var map = new Dictionary<string, (int, int)>(StringComparer.Ordinal);
+            int[] sizes = [4, 8, 2, 1, 16, 0];
+            for (int r = 0; r < names.Length; r++)
+            {
+                foreach (int s in sizes)
+                    map.TryAdd(GetName(r, s), (r, s));
+            }
+            registersByName = map;
+        }
+        if (registersByName.TryGetValue(name, out var found))
+        {
+            (register, size) = found;
+            return true;
+        }
+        size = 0;
+        register = 0;
+        return name.Length > 1 && name[0] == 'R' && int.TryParse(name.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out register);
+    }
+
+    /// <summary>Parses a location in the form <see cref="FormatLocation"/> writes; throws <see cref="FormatException"/>.</summary>
+    public ArgLocation ParseLocation(string text) => ParseLocation(text.Trim(), out _);
+
+    private ArgLocation ParseLocation(string text, out int size)
+    {
+        var inv = CultureInfo.InvariantCulture;
+        size = 0;
+        int comma = text.IndexOf(',');
+        int colon = text.IndexOf(':');
+        if (comma >= 0 || (colon > 0 && char.IsAsciiDigit(text[0])))
+        {
+            var parts = new List<ArgLocationPart>();
+            foreach (string piece in text.Split(',', StringSplitOptions.TrimEntries))
+            {
+                int split = piece.IndexOf(':');
+                if (split <= 0)
+                    throw new FormatException($"scattered location part '{piece}' has no offset");
+                int offset = int.Parse(piece.AsSpan(0, split), NumberStyles.Integer, inv);
+                var location = ParseLocation(piece[(split + 1)..], out int partSize);
+                parts.Add(new ArgLocationPart(location, offset, partSize));
+            }
+            return new ArgLocation { Kind = ArgLocationKind.Scattered, Parts = [.. parts] };
+        }
+        if (text.StartsWith('^'))
+        {
+            int dot = text.IndexOf('.');
+            long offset = long.Parse(text.AsSpan(1, (dot < 0 ? text.Length : dot) - 1), NumberStyles.Integer, inv);
+            if (dot >= 0)
+                size = int.Parse(text.AsSpan(dot + 1), NumberStyles.Integer, inv);
+            return ArgLocation.FromStack(offset);
+        }
+        if (text.StartsWith('@'))
+            return new ArgLocation { Kind = ArgLocationKind.Static, Offset = (long)ulong.Parse(text.AsSpan(1), NumberStyles.HexNumber, inv) };
+        if (text.StartsWith('[') && text.EndsWith(']'))
+        {
+            int sign = text.IndexOfAny(['+', '-']);
+            if (sign < 0)
+                throw new FormatException($"register-relative location '{text}' has no displacement");
+            int register = GetRegister(text[1..sign]);
+            long displacement = (long)ulong.Parse(text.AsSpan(sign + 1, text.Length - sign - 2), NumberStyles.HexNumber, inv);
+            return new ArgLocation { Kind = ArgLocationKind.RegisterRelative, Register = register, Offset = text[sign] == '-' ? -displacement : displacement };
+        }
+        if (colon > 0)
+        {
+            int high = GetRegister(text[..colon], out int highSize);
+            int low = GetRegister(text[(colon + 1)..], out int lowSize);
+            size = highSize + lowSize;
+            return ArgLocation.FromRegisterPair(low, high);
+        }
+        int caret = text.IndexOf('^');
+        if (caret > 0)
+        {
+            int dot = text.IndexOf('.', caret);
+            int register = GetRegister(text[..caret]);
+            int offset = int.Parse(text.AsSpan(caret + 1, (dot < 0 ? text.Length : dot) - caret - 1), NumberStyles.Integer, inv);
+            if (dot >= 0)
+                size = int.Parse(text.AsSpan(dot + 1), NumberStyles.Integer, inv);
+            return ArgLocation.FromRegister(register, offset);
+        }
+        return ArgLocation.FromRegister(GetRegister(text, out size));
+    }
+
+    private int GetRegister(string name) => GetRegister(name, out _);
+
+    private int GetRegister(string name, out int size) =>
+        TryParseRegister(name.Trim(), out int register, out size) ? register : throw new FormatException($"unknown register '{name}'");
+
+
     /// <summary>
     /// The location of a <paramref name="size"/>-byte value as IDA writes it inside @&lt;...&gt;: "X0", "rdx:rax",
     /// "rax^2.8", "^8.4" (stack), "[rsp+8]", "@140040000", "0:ecx, 4:^8.4".
