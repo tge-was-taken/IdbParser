@@ -1272,6 +1272,12 @@ from the database's cc: 16 in p5r-main (cc long double 16), where IDA sizes the
 argument of 0x2208138 `__int64 (*)(__int64, __int64, long double)` as 16
 (observed via asm2c's IDA export).
 
+`__n128` (ARM NEON) is aligned by name, not by its bytes: in p5r-main (ARM64)
+`__n64` and `__n128` both store SDACL `D1` (declared alignment 8), IDA 9.3 gives
+`__n64` effalign 8 and `__n128` effalign 16, and the same type string and field
+names saved under another name get effalign 8 (I:p5r-main copy, IDAPython
+`udt_type_data_t.effalign`). idbparser uses the declared alignment (8).
+
 #### Coverage
 
 Every symbol and type entry of the 54 database TILs and the 129 IDA 9.3 stock
