@@ -18,13 +18,16 @@ public class DeclarationParserTests
     }
 
     private static string Print(TilFile? til, RegisterNames? registers, ParsedDeclaration parsed) =>
-        til is null
-            ? new TypePrinter(EmptyTil.Value) { Registers = registers }.PrintDeclaration(parsed.Name, parsed.Type)
-            : new TypePrinter(til) { Registers = registers }.PrintDeclaration(parsed.Name, parsed.Type);
+        new TypePrinter(til ?? GetPrinterTil()) { Registers = registers }.PrintDeclaration(parsed.Name, parsed.Type);
 
-    private static class EmptyTil
+    private static TilFile? printerTil;
+
+    // Resolved on first use, not in a static initializer: a missing sample must skip the test,
+    // and a skip thrown from a type initializer fails it instead.
+    private static TilFile GetPrinterTil()
     {
-        public static readonly TilFile Value = TilFile.Open(Samples.Get("3dpinball-ps2.elf.til"));
+        string path = Samples.Get("3dpinball-ps2.elf.til");
+        return LazyInitializer.EnsureInitialized(ref printerTil, () => TilFile.Open(path));
     }
 
     [Test]
