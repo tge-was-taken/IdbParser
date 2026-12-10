@@ -316,7 +316,7 @@ public sealed unsafe partial class IdbFile : IDisposable
     public TilFile? LocalTypes => Volatile.Read(ref typeTable)?.Current ?? GetStoredLocalTypes();
 
     /// <summary>Local type edits: add, replace, rename, delete, alias.</summary>
-    public LocalTypeTable Types => GetOrCreate(ref typeTable, () => new LocalTypeTable(Netnodes, GetStoredLocalTypes, GetBaseTils));
+    public LocalTypeTable Types => GetOrCreate(ref typeTable, () => new LocalTypeTable(Netnodes, GetStoredLocalTypes, GetBaseTils, () => Registers));
 
     // Options.BaseTils, else the bases the TIL header names, opened from Options.TilDirectory.
     private IReadOnlyList<TilFile>? GetBaseTils()

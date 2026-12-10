@@ -27,7 +27,11 @@ public sealed class LocalTypeTable
     private readonly NetnodeStore store;
     private readonly Func<TilFile?> getStored;
     private readonly Func<IReadOnlyList<TilFile>?> getBaseTils;
+    private readonly Func<RegisterNames?> getRegisters;
     private TilFile? current;
+
+    // Names a declaration batch adds later; references to them stay by name until then.
+    private HashSet<string>? pendingNames;
 
     // Copies of the edit in progress, whose tid nodes are created when an xref first names them.
     private BaseTypeCopies? copies;
@@ -35,11 +39,12 @@ public sealed class LocalTypeTable
     // Copies IDA stores after later edits (after an early root copy), until an edit copies types again.
     private readonly HashSet<ulong> deferredOrdinals = [];
 
-    internal LocalTypeTable(NetnodeStore store, Func<TilFile?> getStored, Func<IReadOnlyList<TilFile>?> getBaseTils)
+    internal LocalTypeTable(NetnodeStore store, Func<TilFile?> getStored, Func<IReadOnlyList<TilFile>?> getBaseTils, Func<RegisterNames?>? getRegisters = null)
     {
         this.store = store;
         this.getStored = getStored;
         this.getBaseTils = getBaseTils;
+        this.getRegisters = getRegisters ?? (() => null);
     }
 
     /// <summary>The edited TIL, or null before the first edit.</summary>
@@ -55,7 +60,7 @@ public sealed class LocalTypeTable
     private uint ResolveReference(TilFile til, string target, string name)
     {
         uint ordinal = GetOrdinal(til, target);
-        if (ordinal == 0 && target != name && getBaseTils() is null)
+        if (ordinal == 0 && target != name && getBaseTils() is null && pendingNames?.Contains(target) != true)
             throw new NotSupportedException($"local type {name} names {target}, which is not a local type; IDA would look it up in the base TILs, which were not given");
         return ordinal;
     }
@@ -98,6 +103,31 @@ public sealed class LocalTypeTable
             AddCopiesToRoot(tree, planned);
         });
         return ordinal;
+    }
+
+    /// <summary>
+    /// Parses C declarations (see <see cref="DeclarationParser"/>) and adds every type they declare, in
+    /// order; returns the new ordinals. The text is parsed before any type is added, but a type refused
+    /// by <see cref="Add"/> leaves the ones before it added.
+    /// </summary>
+    public uint[] AddDeclarations(string text)
+    {
+        var parsed = new DeclarationParser(GetTil(), getRegisters()).Parse(text);
+        var ordinals = new uint[parsed.Count];
+        pendingNames = [.. parsed.Select(p => p.Name)];
+        try
+        {
+            for (int i = 0; i < parsed.Count; i++)
+            {
+                ordinals[i] = Add(parsed[i].Name, parsed[i].Type);
+                pendingNames.Remove(parsed[i].Name);
+            }
+        }
+        finally
+        {
+            pendingNames = null;
+        }
+        return ordinals;
     }
 
     /// <summary>

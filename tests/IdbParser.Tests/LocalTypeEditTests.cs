@@ -96,6 +96,37 @@ public class LocalTypeEditTests
     }
 
     [Test]
+    public async Task AddDeclarationsStoresWhatIdaParsed()
+    {
+        // IDA stores __cdecl as __fastcall on x64; the parser keeps the written convention.
+        const string text = """
+            struct t16s { int a; char b[3]; unsigned int f1 : 3; unsigned int f2 : 5; struct t16s *next; };
+            union t16u { int i; float f; };
+            enum t16e { E0, E1 = 5, E2 };
+            typedef unsigned long long t16t;
+            typedef int __fastcall t16f(int a, char *b);
+            struct t16r { GUID g; _GUID *pg; };
+            """;
+        uint[] ordinals = [];
+        using var idb = Edit(db => ordinals = db.Types.AddDeclarations(text));
+        await Assert.That(string.Join(",", ordinals)).IsEqualTo("375,376,377,378,379,380");
+        var til = idb.LocalTypes!;
+        for (int i = 0; i < Declared.Length; i++)
+            await Assert.That(GetEntry(til, NextOrdinal + (uint)i)).IsEqualTo($"{Declared[i].Name} {Declared[i].Bytes} {Declared[i].Fields}");
+        await Assert.That(GetNode(idb, "$$ t16r.pg")).IsEqualTo(0xFF00000000000F91UL);
+    }
+
+    [Test]
+    public async Task AddDeclarationsRefersToLaterTypesByName()
+    {
+        // t16b is not added yet when t16a is, so t16a names it; t16b refers to t16a by ordinal.
+        using var idb = Edit(db => db.Types.AddDeclarations("struct t16a { struct t16b *b; }; struct t16b { struct t16a *a; };"));
+        var til = idb.LocalTypes!;
+        await Assert.That(GetEntry(til, NextOrdinal)).IsEqualTo("t16a 0D090A0D010574313662 0262");
+        await Assert.That(GetEntry(til, NextOrdinal + 1)).IsEqualTo("t16b 0D090A0D0104238577 0261");
+    }
+
+    [Test]
     public async Task AddAppendsTypesSymbolsTidNodesAndFolderEntries()
     {
         using var idb = Edit(db =>
