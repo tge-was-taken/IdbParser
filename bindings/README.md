@@ -1,7 +1,8 @@
 # Bindings
 
 `src/IdbParser.Native` builds `libidbparser` (Native AOT, `NativeLib=Shared`), a C library with the
-API in [include/idbparser.h](../include/idbparser.h). `python/` wraps it with cffi.
+API in [include/idbparser.h](../include/idbparser.h). `python/` wraps it with cffi;
+`rust/` has a `-sys` crate and a safe wrapper ([rust/README.md](rust/README.md)).
 
 ## C API rules
 
@@ -33,6 +34,7 @@ on Windows) compares it with the exported symbols, then builds and runs `tests/n
 dotnet publish src/IdbParser.Native -c Release -r linux-x64 -o artifacts/native/linux-x64
 tests/native/run.sh            # publish, check exports, run the C smoke test
 bindings/python/build.sh       # publish, copy into the package, build the wheel
+bindings/rust/build.sh         # publish, cargo test
 ```
 
 On Windows (x64, needs Visual Studio or the Build Tools with the C++ workload):

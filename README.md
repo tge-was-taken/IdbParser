@@ -131,6 +131,7 @@ walks in 2.8 s in 63 MiB.
 - `tools/idbdump`: command line dump tool.
 - `src/IdbParser.Native`, `include/idbparser.h`: C API (Native AOT shared library).
 - `bindings/python`: Python package over the C API. See [bindings/README.md](bindings/README.md).
+- `bindings/rust`: Rust crates over the C API (`idbparser-sys` and the safe `idbparser`).
 - `tests/`, `benchmarks/`.
 
 ## Tests
@@ -211,6 +212,8 @@ version from the tag and pushes the package and symbols to nuget.org with truste
 
 ### Unreleased
 
+- Added Rust bindings in `bindings/rust`: `idbparser-sys` (raw FFI, checked against the header) and
+  `idbparser` (safe API with `Result` errors and cursor iterators).
 - Breaking: `ArgLocation` is redesigned. `Kind`, `Value1`, `Value2` and `Code` are gone. Use
   `ArgLocationKind Kind` with `Register`, `Register2`, `RegisterOffset`, `Offset`, `IsLongForm`, and
   `Parts` (`ArgLocationPart(ArgLocation Location, int Offset, int Size)`) for scattered locations.
