@@ -21,6 +21,10 @@ API in [include/idbparser.h](../include/idbparser.h). `python/` wraps it with cf
 - Exceptions never cross the boundary.
 - A database and its cursors must be used from one thread at a time. Different databases may be
   used from different threads.
+- `idb_parse_decl` and `idb_types_add_decl` parse C declarations. Syntax errors are `IDB_ERR_FORMAT`
+  with `line:column: message` in `idb_last_error()`. `idb_parse_decl` accepts a NULL database, then
+  names are not looked up and argument locations are refused. `idb_types_add_decl` returns the new
+  ordinals, release them with `idb_free`.
 - Edits stay in memory until `idb_write` writes a new file. It refuses the open file as output.
 
 `include/idbparser.h` is hand-written. `NativeHeaderTests` checks it against the `EntryPoint` names,

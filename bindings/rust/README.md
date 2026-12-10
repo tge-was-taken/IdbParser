@@ -26,6 +26,9 @@ db.save(&WriteOptions::default())?;
 - Reads take `&self`, edits take `&mut self`, so no cursor is alive during an edit.
 - `iter_*` methods return a `Cursor`, an iterator of `Result<T>` that borrows the database and
   frees the C cursor when dropped. Records are copied out, so they outlive the cursor.
+- `Database::add_decls(text)` adds the types C declarations declare and returns their ordinals;
+  `parse_decl(text)` returns a `ParsedType` (name, type string, field names and comments).
+  Syntax errors are `ErrorKind::Format`.
 - Failed calls return `idbparser::Error` with an `ErrorKind`, the C status and the library message.
   Lookups of something that may be absent return `Result<Option<T>>`.
 - Covered: info, segments, functions and tails, names, comments and extra lines, item flags and

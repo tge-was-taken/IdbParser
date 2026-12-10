@@ -62,6 +62,31 @@ idb.Comments.SetComment(ea, "edited with IdbParser", repeatable: false);
 IdbWriter.Write(idb, "copy.i64");
 ```
 
+C declarations as local types:
+
+```csharp
+using var idb = IdbFile.Open(path);
+uint[] ordinals = idb.Types.AddDeclarations("struct point { int x; int y; };\ntypedef struct point *ppoint;");
+var parsed = new DeclarationParser().Parse("enum e { A = 1 };");   // no database needed
+```
+
+`DeclarationParser` reads the text `TypePrinter` writes and ordinary header style declarations
+(structs, unions, enums, typedefs, function types with IDA calling conventions and `@<reg>` argument
+locations). A syntax error throws `DeclarationParseException` with `Line` and `Column`.
+`AddDeclarations` parses all the text first, then adds the types in order. A type the table refuses
+leaves the ones before it added. `idbdump <db> --add-decls FILE --write OUT` adds the declarations in FILE and
+writes OUT. C: `idb_parse_decl`, `idb_types_add_decl`. Python: `parse_decl`, `db.types.add_decl`.
+Rust: `Database::parse_decl`, `add_decls`.
+
+Differences from IDA's own parser:
+
+- `typedef struct {...} name;` stores the struct as `name`. IDA makes a struct with a generated name
+  plus a typedef.
+- `__cdecl` is kept on x64. IDA stores `__fastcall` there.
+
+Not handled: function bodies, C++ classes and template syntax, `__spoils`, `__shifted`, explicit
+pointer sizes. A forward declaration adds nothing.
+
 Async, with progress:
 
 ```csharp
@@ -221,6 +246,8 @@ version from the tag and pushes the package and symbols to nuget.org with truste
   `FunctionArg.Location` and `FunctionType.ReturnLocation` are `ArgLocation?`.
 - Added `IdbFile.TryGetAddressType`, `GetAddressType`, `TryGetAddressTypeBytes`, `PrintAddressType`,
   `Registers`, `TryGetSwitchInfo` and `SwitchInfo`, with matching idbdump options, C functions and Python methods.
+- Added a C declaration parser: `DeclarationParser`, `LocalTypeTable.AddDeclarations`, `idbdump --add-decls`,
+  `idb_parse_decl`, `idb_types_add_decl`, Python `parse_decl` and `db.types.add_decl`, Rust `parse_decl` and `add_decls`.
 - Added a JSON fallback dump: `IdbJsonDump.Write`/`WriteAsync` and `idbdump --json`, streaming
   every section and record to JSON in constant memory ([spec/json.md](spec/json.md)).
 - Added `IdbFile.UnpackTo`, `IdbFile.Pack` (and async variants, `IdbPackOptions`) and

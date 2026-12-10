@@ -22,6 +22,9 @@ frozen dataclasses. Errors raise `IdbError` subclasses. `db.save()` writes the e
 file and reopens it. `db.get_address_type(ea)` prints the type at an address (usercall argument
 locations included), `db.get_address_type_bytes(ea)` returns the stored type string and field names,
 and `db.get_switch_info(ea)` returns a `SwitchInfo` or `None`.
+`db.types.add_decl(text)` adds the types a C declaration text declares and returns their ordinals;
+`db.types.parse_decl(text)` (or `idbparser.parse_decl(text)` without a database) returns a `ParsedType`
+with the encoded type string and field names. Syntax errors raise `IdbFormatError` with `line:column: message`.
 
 Build and test (Linux and macOS; `build.ps1` on Windows):
 
