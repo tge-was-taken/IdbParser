@@ -38,6 +38,29 @@ fn open_errors() {
 }
 
 #[test]
+fn add_decls_round_trip() {
+    let Some(sample) = find_sample("ctdata.o.i64") else { return };
+    let dir = create_temp_dir("decls");
+    let path = dir.join("decls.i64");
+
+    let mut db = Database::open(&sample).unwrap();
+    let ordinals = db.add_decls("struct rs_point { int x; int y; };\ntypedef struct rs_point *rs_ppoint;").unwrap();
+    assert_eq!(ordinals.len(), 2);
+    assert_eq!(db.parse_decl("enum rs_e { RS_A = 1 };").unwrap().name, "rs_e");
+    let error = db.parse_decl("struct { int a } x;").unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Format);
+    db.write(&path, &WriteOptions::default()).unwrap();
+    drop(db);
+
+    let db = Database::open(&path).unwrap();
+    assert_eq!(db.find_type("rs_point").unwrap(), Some(ordinals[0]));
+    assert_eq!(db.print_type(ordinals[0]).unwrap().as_deref(), Some("struct {int x;int y;} rs_point;"));
+    assert_eq!(db.print_type(ordinals[1]).unwrap().as_deref(), Some("struct rs_point *rs_ppoint;"));
+    drop(db);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn edit_and_save() {
     let Some(sample) = find_sample("ctdata.o.i64") else { return };
     let dir = create_temp_dir("save");

@@ -329,6 +329,8 @@ extern "C" {
     pub fn idb_type_count(db: *mut idb_db, count: *mut u32) -> idb_status;
     pub fn idb_find_type(db: *mut idb_db, name: *const c_char, ordinal: *mut u64) -> idb_status;
     pub fn idb_print_type(db: *mut idb_db, ordinal: u64, declaration: *mut *mut c_char) -> idb_status;
+    pub fn idb_parse_decl(db: *mut idb_db, text: *const c_char, name: *mut *mut c_char, type_string: *mut *mut u8, type_string_length: *mut usize, field_names: *mut *mut u8, field_names_length: *mut usize, field_comments: *mut *mut u8, field_comments_length: *mut usize) -> idb_status;
+    pub fn idb_types_add_decl(db: *mut idb_db, text: *const c_char, ordinals: *mut *mut u64, count: *mut usize) -> idb_status;
     pub fn idb_add_type(db: *mut idb_db, name: *const c_char, type_string: *const u8, type_string_length: usize, field_names: *const u8, field_names_length: usize, field_comments: *const u8, field_comments_length: usize, comment: *const c_char, ordinal: *mut u64) -> idb_status;
     pub fn idb_replace_type(db: *mut idb_db, ordinal: u64, name: *const c_char, type_string: *const u8, type_string_length: usize, field_names: *const u8, field_names_length: usize, field_comments: *const u8, field_comments_length: usize, comment: *const c_char) -> idb_status;
     pub fn idb_rename_type(db: *mut idb_db, ordinal: u64, name: *const c_char) -> idb_status;

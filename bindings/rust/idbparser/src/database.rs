@@ -520,6 +520,51 @@ impl Database {
         Ok(ordinal)
     }
 
+    /// Parses C declarations and returns the last type they declare, encoded for `add_type`.
+    pub fn parse_decl(&self, text: &str) -> Result<ParsedType> {
+        let handle = self.get_handle()?;
+        let text = to_cstring(text)?;
+        let mut name = ptr::null_mut();
+        let mut type_string = ptr::null_mut();
+        let mut field_names = ptr::null_mut();
+        let mut field_comments = ptr::null_mut();
+        let (mut type_length, mut names_length, mut comments_length) = (0, 0, 0);
+        let status = unsafe {
+            sys::idb_parse_decl(
+                handle,
+                text.as_ptr(),
+                &mut name,
+                &mut type_string,
+                &mut type_length,
+                &mut field_names,
+                &mut names_length,
+                &mut field_comments,
+                &mut comments_length,
+            )
+        };
+        let name = take_string(status, name);
+        let type_string = take_bytes(status, type_string, type_length);
+        let field_names = take_bytes(status, field_names, names_length);
+        let field_comments = take_bytes(status, field_comments, comments_length);
+        Ok(ParsedType {
+            name: name?.unwrap_or_default(),
+            type_string: type_string?.unwrap_or_default(),
+            field_names: field_names?.unwrap_or_default(),
+            field_comments: field_comments?.unwrap_or_default(),
+        })
+    }
+
+    /// Adds every type the C declarations declare as a local type and returns their ordinals in order.
+    pub fn add_decls(&mut self, text: &str) -> Result<Vec<u64>> {
+        let text = to_cstring(text)?;
+        let mut ordinals = ptr::null_mut();
+        let mut count = 0;
+        self.call(|db| unsafe { sys::idb_types_add_decl(db, text.as_ptr(), &mut ordinals, &mut count) })?;
+        let result = if ordinals.is_null() { Vec::new() } else { unsafe { std::slice::from_raw_parts(ordinals, count) }.to_vec() };
+        unsafe { sys::idb_free(ordinals.cast()) };
+        Ok(result)
+    }
+
     pub fn replace_type(
         &mut self,
         ordinal: u64,

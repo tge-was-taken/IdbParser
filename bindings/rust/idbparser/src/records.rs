@@ -257,6 +257,15 @@ pub struct LocalType {
     pub field_comments: Vec<u8>,
 }
 
+/// A type parsed from C declarations, encoded as `Database::add_type` takes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParsedType {
+    pub name: String,
+    pub type_string: Vec<u8>,
+    pub field_names: Vec<u8>,
+    pub field_comments: Vec<u8>,
+}
+
 impl LocalType {
     pub(crate) fn read_next(cursor: *mut sys::idb_cursor) -> Result<Option<LocalType>> {
         let Some(raw) = read_record(cursor, sys::idb_types_next)? else { return Ok(None) };
