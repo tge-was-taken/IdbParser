@@ -104,7 +104,7 @@ public class AddressInfoTests
         var rows = ReadRows("p5r-main", "types.tsv");
         using var idb = IdbFile.Open(p5rMain);
         await CheckTypes(idb, rows, null);
-        await Assert.That(rows.Count(row => row[2].Length > 0)).IsEqualTo(76);
+        await Assert.That(rows.Count(row => row[2].Length > 0)).IsEqualTo(117);
     }
 
     [Test]
