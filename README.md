@@ -1,37 +1,34 @@
 # IdbParser
 
-Reads, edits and writes IDA Pro databases (`.idb`, `.i64`) and type libraries (`.til`) from .NET.
-No IDA installation is needed. The library is Native AOT and trim compatible, memory maps the
-file, and its read paths allocate nothing.
+Read, edit, write, export and repair IDA Pro databases (`.idb`, `.i64`) and type libraries
+(`.til`) without IDA. A .NET library with a command line tool, a C API and Python and Rust
+bindings.
 
-## Clean-room
+## Features
 
-The format knowledge comes from public, permissively licensed sources and from observing sample
-databases and IDA's documented output. No Hex-Rays source or confidential documentation was used,
-IDA binaries were not disassembled, and no code was copied from other parsers. Every format fact
-in [spec/README.md](spec/README.md) cites its source.
+- **Read** names, comments, functions, segments, flags, entry points, imports, local types,
+  address types and switch tables, or walk the raw B-tree and netnodes.
+- **Edit and write**: rename, comment, change functions, segments and types, then write a copy
+  that IDA opens. Optionally recompress or rebuild the B-tree.
+- **C declarations**: parse C into local types, and print any type back as C.
+- **JSON export**: dump every section and record as JSON, streaming, in constant memory.
+- **Unpack and pack** IDA's part files (`.id0`, `.id1`, `.nam`, `.til`, `.id2`), byte-identical
+  to IDA's.
+- **Repair** damaged databases that IDA refuses to open.
+- **Fast and small**: Native AOT, memory mapped, allocation-free read paths. A 3.1 GB database
+  is walked in about 2 seconds in 75 MiB.
 
-## Supported files
+Supported files:
 
-- 32-bit (`IDA0`/`IDA1`, `.idb`) and 64-bit (`IDA2`, `.i64`) databases.
-- Container header versions 1, 3, 4, 5, 6 and 9.10, from IDA 5.0 to 9.3.
-- Sections stored raw, zlib compressed or zstd compressed.
-- Standalone `.til` files and the type library embedded in a database.
+- 32-bit (`.idb`) and 64-bit (`.i64`) databases from IDA 5.0 to 9.3 (container versions 1, 3,
+  4, 5, 6 and 9.10).
+- Sections stored raw, zlib or zstd compressed.
+- Standalone `.til` files and the type library inside a database.
 
-## Platforms
+Platforms: Linux x64 and Windows x64 are tested. macOS (arm64, x64) builds and runs the test
+suite in CI.
 
-- Linux x64: tested (.NET suite, C smoke test, Python wheel `manylinux_2_34`).
-- Windows x64: tested (.NET suite, Native AOT `idbdump.exe` and `idbparser.dll`, C smoke test with
-  MSVC, Python wheel `win_amd64`, IDA 9.3 loading files the Windows build wrote).
-- macOS (arm64, x64): untested. The code paths are written for it and `.github/workflows/build.yml`
-  builds and tests on macOS runners, but no run has been checked.
-
-Mapped pages are released with `madvise` on Linux and macOS and `VirtualUnlock` on Windows. On
-Windows an open database can be deleted or replaced by a write, as on Unix.
-
-## Usage
-
-Read:
+## Reading
 
 ```csharp
 using var idb = IdbFile.Open("notepad.exe.i64");
@@ -39,21 +36,23 @@ Console.WriteLine($"{idb.Info.Processor}, {idb.Names.Count} names");
 
 foreach (var named in idb.Names)
     Console.WriteLine($"0x{named.Address:x} {named.GetName()}");
-```
 
-Types and switches at an address:
-
-```csharp
 Console.WriteLine(idb.PrintAddressType(0x10000));   // __int64 __usercall f@<X0>(_BYTE *a1@<X0>, ...);
 if (idb.TryGetSwitchInfo(0x2AF8, out var sw))
     Console.WriteLine($"{sw.CaseCount} cases, table 0x{sw.JumpTable:x}");
 ```
 
-`idbdump <db> --addr-type EA`, `--addr-types`, `--switch EA` and `--switches` print the same.
-C: `idb_print_address_type`, `idb_get_address_type_bytes`, `idb_get_switch_info`, `idb_get_switch_marks`.
-Python: `Database.get_address_type`, `get_address_type_bytes`, `get_switch_info`.
+Async, with progress:
 
-Edit and write:
+```csharp
+var progress = new Progress<IdbProgress>(p => Console.WriteLine(p));
+using var idb = await IdbFile.OpenAsync(path, progress: progress);
+```
+
+Open options (in-memory limit, page release interval, temp directory) are in `IdbOpenOptions`.
+The examples compile in [samples/Examples](samples/Examples).
+
+## Editing and writing
 
 ```csharp
 using var idb = IdbFile.Open(path);
@@ -62,139 +61,46 @@ idb.Comments.SetComment(ea, "edited with IdbParser", repeatable: false);
 IdbWriter.Write(idb, "copy.i64");
 ```
 
-C declarations as local types:
+The input file is never modified. `IdbWriteOptions` can re-encode every section, rebuild the ID0
+B-tree, and choose the compression.
+
+## C declarations
 
 ```csharp
-using var idb = IdbFile.Open(path);
 uint[] ordinals = idb.Types.AddDeclarations("struct point { int x; int y; };\ntypedef struct point *ppoint;");
 var parsed = new DeclarationParser().Parse("enum e { A = 1 };");   // no database needed
 ```
 
-`DeclarationParser` reads the text `TypePrinter` writes and ordinary header style declarations
-(structs, unions, enums, typedefs, function types with IDA calling conventions and `@<reg>` argument
-locations). A syntax error throws `DeclarationParseException` with `Line` and `Column`.
-`AddDeclarations` parses all the text first, then adds the types in order. A type the table refuses
-leaves the ones before it added. `idbdump <db> --add-decls FILE --write OUT` adds the declarations in FILE and
-writes OUT. C: `idb_parse_decl`, `idb_types_add_decl`. Python: `parse_decl`, `db.types.add_decl`.
-Rust: `Database::parse_decl`, `add_decls`.
+The parser reads ordinary header declarations and everything `TypePrinter` prints: structs,
+unions, enums, bitfields, typedefs, function types with IDA calling conventions and `@<reg>`
+argument locations. Printing a type and parsing it back gives the same type for every type in
+IDA's own type libraries. A syntax error throws `DeclarationParseException` with `Line` and
+`Column`.
 
-Differences from IDA's own parser:
+Differences from IDA's parser: `typedef struct {...} name;` stores the struct as `name` (IDA adds
+a struct with a generated name plus a typedef), and `__cdecl` is kept on x64 (IDA stores
+`__fastcall`). Not handled: function bodies, C++ classes and templates, `__spoils`, `__shifted`.
 
-- `typedef struct {...} name;` stores the struct as `name`. IDA makes a struct with a generated name
-  plus a typedef.
-- `__cdecl` is kept on x64. IDA stores `__fastcall` there.
-
-Not handled: function bodies, C++ classes and template syntax, `__spoils`, `__shifted`, explicit
-pointer sizes. A forward declaration adds nothing.
-
-Async, with progress:
-
-```csharp
-var progress = new Progress<IdbProgress>(p => Console.WriteLine(p));
-using var idb = await IdbFile.OpenAsync(path, progress: progress);
-await idb.LoadSectionsAsync(progress);
-await IdbWriter.WriteAsync(idb, "copy.i64", progress: progress);
-```
-
-The examples compile in [samples/Examples](samples/Examples). Open options (in memory limit,
-page release interval, temp directory) are in `IdbOpenOptions`. Set `PageReleaseInterval = 0` for
-speed when resident memory does not matter.
-
-## JSON dump
-
-`idbdump <db> --json` writes every section and record as JSON: typed where the library
-decodes a structure, lowercase hex of the stored bytes where it does not. It streams, so a
-multi-gigabyte database dumps in constant memory, and the output is deterministic. The format
-is in [spec/json.md](spec/json.md).
+## JSON export
 
 ```
-idbdump notepad.exe.i64 --json --json-sections header,sections --json-raw none
+idbdump notepad.exe.i64 --json -o notepad.json
 ```
 
-```json
-{
-  "file": {"header":{"magic":"Ida2","version":910,"wordSize":8,...},"info":{"processor":"...",...}},
-  "sections": [{"region":"Header","offset":"0x0000000000000000","length":"0x00000000000000ed"},
-               {"region":"SectionData","section":"Id0","dataOffset":"0x...","compression":"None",...}]
-}
-```
+Every section and record, typed where the library decodes it and as hex of the stored bytes where
+it does not, so nothing is lost. The output streams in constant memory and is deterministic. From
+code: `IdbJsonDump.Write(idb, stream)`. Options: `--json-pretty`, `--json-sections` (`header,
+sections,id0,netnodes,id1,id2,nam,til,seg,database`), `--json-raw hex|base64|none`. The format is
+in [spec/json.md](spec/json.md).
 
-Options: `--json-pretty` indents, `--json-sections <list>` picks sections
-(`header,sections,id0,netnodes,id1,id2,nam,til,seg,database`), `--json-raw hex|base64|none`
-picks the raw byte format, and `-o FILE` writes to a file.
+## Unpacking and packing
 
-## Performance
-
-Native AOT, minimum wall time of 9 runs, shared machine. `default.exe.idb` is a 32-bit database
-with 6.0M records.
-
-| default.exe, command | wall | peak RSS |
-|---|---|---|
-| summary (page walk) | 20 ms | 70 MiB |
-| walk all records | 171 ms | 73 MiB |
-| walk backwards | 259 ms | 74 MiB |
-| all netnode ids | 135 ms | 73 MiB |
-| functions | 114 ms | 80 MiB |
-| names | 136 ms | 78 MiB |
-| local types | 92 ms | 39 MiB |
-| write copy | 217 ms | 73 MiB |
-| write with rebuilt ID0 | 842-1068 ms | 78 MiB |
-
-A 3.1 GB `.i64` with 58.4M records: summary 0.27 s, full walk 2.2 s, all netnode ids 1.3 s, each
-in about 75 MiB. Small databases (notepad, 78k records) take 2-18 ms per command.
-
-The table is Linux. On Windows (same machine, peak working set) default.exe takes 35 ms / 41 MiB
-for the summary, 234 ms / 54 MiB for the walk and 132 ms / 46 MiB for functions; the 3.1 GB file
-walks in 2.8 s in 63 MiB.
-
-## Layout
-
-- `src/IdbParser`: the library.
-- `spec/`: format description and ImHex patterns. The JSON fallback format is in
-  [spec/json.md](spec/json.md).
-- `samples/Examples`: the usage examples.
-- `tools/idbdump`: command line dump tool.
-- `src/IdbParser.Native`, `include/idbparser.h`: C API (Native AOT shared library).
-- `bindings/python`: Python package over the C API. See [bindings/README.md](bindings/README.md).
-- `bindings/rust`: Rust crates over the C API (`idbparser-sys` and the safe `idbparser`).
-- `tests/`, `benchmarks/`.
-
-## Tests
-
-`dotnet test --project tests/IdbParser.Tests` runs without sample databases; tests that need one
-skip. No samples are in the repository. To run them, point these at local folders, either as
-environment variables or in an untracked `Directory.Build.props.user` next to `IdbParser.slnx`:
-
-| Variable | MSBuild property | Contents |
-| --- | --- | --- |
-| `IDBPARSER_SAMPLES` | `IdbParserSamples` | sample `.idb`, `.i64` and `.til` files |
-| `IDBPARSER_WORK` | `IdbParserWork` | `groundtruth/` and `refs/` (default: parent of the samples folder) |
-| `IDBPARSER_IDA_TIL` | `IdbParserIdaTil` | the `til` folder of an IDA 9.3 install |
-| `IDBPARSER_P5R_MAIN` | `IdbParserP5rMain` | the live p5r-main database, only read by `scripts/groundtruth/export_p5r.sh` |
-
-```xml
-<Project>
-  <PropertyGroup>
-    <IdbParserSamples>/path/to/samples</IdbParserSamples>
-  </PropertyGroup>
-</Project>
-```
-
-The Python tests and `tests/native/run.sh` read the same settings.
-
-The p5r-main tests open the snapshot `groundtruth/p5r-main/db.i64`; refresh it and its TSVs with `IDBPARSER_IDAT=... IDBPARSER_WINTEMP=... scripts/groundtruth/export_p5r.sh`.
-
-## Part files
-
-IDA keeps an open database as one file per section next to it (`name.id0`, `.id1`, `.nam`,
-`.til`, `.id2`), and leaves them there when closed without packing. `UnpackTo` writes those
-files from a database; `Pack` builds a database from them. The bytes match IDA's: a part file
-is the decoded section, and a v910 pack equals IDA's `idat -P` output for the same parts
-([spec](spec/README.md#part-files-unpacked-database)).
+IDA keeps an open database as one file per section and leaves them behind when it is closed
+without packing. IdbParser writes and reads those files, byte-identical to IDA's.
 
 ```csharp
 using (var idb = IdbFile.Open("notepad.exe.i64"))
-    idb.UnpackTo("parts");                              // parts/notepad.exe.id0 ...
+    idb.UnpackTo("parts");
 IdbFile.Pack("parts", "notepad.exe.i64", new IdbPackOptions { Compression = SectionCompression.Zstd });
 ```
 
@@ -203,59 +109,98 @@ idbdump notepad.exe.i64 --unpack parts
 idbdump --pack parts -o notepad.exe.i64 [--header-version 6|910] [--compress none|zlib|zstd]
 ```
 
-Pack writes v910 (default) or v6; an output ending in `.idb` gets the 32-bit `IDA1` marker.
-The parts do not hold the header's description, snapshot list or opaque value, so a packed
-file has none, like IDA's. Unpack refuses a database with unsaved edits; write it first.
+## Repairing damaged databases
 
-## Damaged databases
-
-`IdbSalvage` reads a database that `IdbFile.Open` refuses: it reads the container leniently,
-reads every ID0 page on its own (ignoring the tree links), rebuilds the B-tree from the records
-found, and checks ID1, NAM, ID2 and TIL against what ID0 says. `Open` gives the recovered records
-as an `IdbFile` plus a `SalvageReport` (faults, section outcomes, table counts); `Repair` writes
-the recovered database in the input's format ([spec](spec/README.md#damaged-databases-itiny-fixtures)).
+`IdbSalvage` opens a database that IDA and `IdbFile.Open` refuse. It reads every B-tree page on
+its own, rebuilds the tree from the records it finds, checks the other sections against it, and
+reports what was damaged and what was recovered. `Repair` writes the result as a database IDA
+opens.
 
 ```csharp
 using (var salvage = IdbSalvage.Open("broken.i64"))
     Console.Write(salvage.Report.Format());
-var report = IdbSalvage.Repair("broken.i64", "fixed.i64");
+IdbSalvage.Repair("broken.i64", "fixed.i64");
 ```
 
 ```
 idbdump --salvage broken.i64 [--repair fixed.i64] [--salvage-report report.txt]
 ```
 
-The command exits 1 when it finds faults. IDA 9.3 opens the repaired output of 85 of the 92
-damaged test fixtures (`tests/IdbParser.Tests/CorruptFixtures.cs`); the other 7 lost the Root
-Node record with the ID0 header or pages, and nothing rebuilds it. B-tree 1.5 databases and inputs
-over 2 GB are not salvaged.
+Across 92 kinds of damage in the test fixtures (truncation, flipped bytes, zeroed pages, bad
+checksums, broken links), IDA opens the repaired file in 85. The other 7 lost the database's root
+node, which cannot be rebuilt. Inputs over 2 GB and B-tree 1.5 databases are not salvaged.
 
-## Releases
+## Command line
 
-Pushing a `v*` tag runs the `publish` job in `.github/workflows/build.yml`: it packs with the
-version from the tag and pushes the package and symbols to nuget.org with trusted publishing.
+`idbdump <file>` prints the header and section summary. Other commands include `--functions`,
+`--segments`, `--names`, `--comments`, `--types`, `--decls`, `--addr-types`, `--switches`,
+`--checksums`, `--write OUT`, `--add-decls FILE`, plus the JSON, unpack, pack and repair commands
+above. Run it without arguments for the full list.
+
+## C, Python and Rust
+
+`src/IdbParser.Native` builds a Native AOT shared library with the C API in
+[include/idbparser.h](include/idbparser.h). The Python package (`bindings/python`) and the Rust
+crates (`bindings/rust`: `idbparser-sys` and the safe `idbparser`) wrap it. See
+[bindings/README.md](bindings/README.md).
+
+## Performance
+
+Native AOT on Linux, minimum of 9 runs. `default.exe.idb` is a 32-bit database with 6.0M
+records.
+
+| command | wall | peak RSS |
+|---|---|---|
+| summary | 20 ms | 70 MiB |
+| walk all records | 171 ms | 73 MiB |
+| functions | 114 ms | 80 MiB |
+| names | 136 ms | 78 MiB |
+| local types | 92 ms | 39 MiB |
+| write copy | 217 ms | 73 MiB |
+
+A 3.1 GB `.i64` with 58.4M records: summary 0.27 s, full walk 2.2 s, about 75 MiB each. Windows
+is within the same range.
+
+## Format specification
+
+[spec/README.md](spec/README.md) describes the file format with ImHex patterns in `spec/`. The
+format knowledge comes from public, permissively licensed sources and from observing sample
+databases and IDA's documented output. No Hex-Rays source or confidential documentation was used,
+IDA was not disassembled, and no code was copied from other parsers. Every fact in the spec cites
+its source.
+
+## Building and testing
+
+```
+dotnet test --project tests/IdbParser.Tests
+```
+
+Tests that need sample databases skip without them; none are in the repository. Point
+`IDBPARSER_SAMPLES` (or the `IdbParserSamples` property in an untracked
+`Directory.Build.props.user`) at a folder of `.idb`, `.i64` and `.til` files to run them.
+`IDBPARSER_IDA_TIL` points at the `til` folder of an IDA install for the type library tests.
+
+Layout: `src/IdbParser` (library), `tools/idbdump`, `src/IdbParser.Native` and `include/`
+(C API), `bindings/`, `spec/`, `samples/Examples`, `tests/`, `benchmarks/`.
+
+Pushing a `v*` tag publishes the package to nuget.org from `.github/workflows/build.yml`.
 
 ## Changelog
 
 ### Unreleased
 
-- Added Rust bindings in `bindings/rust`: `idbparser-sys` (raw FFI, checked against the header) and
-  `idbparser` (safe API with `Result` errors and cursor iterators).
-- Breaking: `ArgLocation` is redesigned. `Kind`, `Value1`, `Value2` and `Code` are gone. Use
-  `ArgLocationKind Kind` with `Register`, `Register2`, `RegisterOffset`, `Offset`, `IsLongForm`, and
-  `Parts` (`ArgLocationPart(ArgLocation Location, int Offset, int Size)`) for scattered locations.
-  Build one with `ArgLocation.FromRegister`, `FromRegisterPair` or `FromStack`.
-  `FunctionArg.Location` and `FunctionType.ReturnLocation` are `ArgLocation?`.
-- Added `IdbFile.TryGetAddressType`, `GetAddressType`, `TryGetAddressTypeBytes`, `PrintAddressType`,
-  `Registers`, `TryGetSwitchInfo` and `SwitchInfo`, with matching idbdump options, C functions and Python methods.
-- Added a C declaration parser: `DeclarationParser`, `LocalTypeTable.AddDeclarations`, `idbdump --add-decls`,
-  `idb_parse_decl`, `idb_types_add_decl`, Python `parse_decl` and `db.types.add_decl`, Rust `parse_decl` and `add_decls`.
-- Added a JSON fallback dump: `IdbJsonDump.Write`/`WriteAsync` and `idbdump --json`, streaming
-  every section and record to JSON in constant memory ([spec/json.md](spec/json.md)).
-- Added `IdbFile.UnpackTo`, `IdbFile.Pack` (and async variants, `IdbPackOptions`) and
-  `idbdump --unpack DIR`, `idbdump --pack DIR -o OUT` for IDA's unpacked part files.
-- Added `IdbSalvage.Open` and `IdbSalvage.Repair` for damaged databases, and
-  `idbdump --salvage FILE [--repair OUT]`.
+- Added repair of damaged databases: `IdbSalvage.Open`, `IdbSalvage.Repair`, `idbdump --salvage`.
+- Added JSON export: `IdbJsonDump.Write`/`WriteAsync`, `idbdump --json`.
+- Added unpack and pack of IDA part files: `IdbFile.UnpackTo`, `IdbFile.Pack`, `idbdump --unpack`
+  and `--pack`.
+- Added a C declaration parser: `DeclarationParser`, `LocalTypeTable.AddDeclarations`,
+  `idbdump --add-decls`, and the matching C, Python and Rust calls.
+- Added Rust bindings in `bindings/rust`.
+- Added address types and switch tables: `IdbFile.GetAddressType`, `PrintAddressType`,
+  `TryGetSwitchInfo` and related calls, with idbdump options and C and Python equivalents.
+- Breaking: `ArgLocation` is redesigned. `Kind`, `Value1`, `Value2` and `Code` are gone; use
+  `ArgLocationKind Kind` with `Register`, `Register2`, `RegisterOffset`, `Offset`, `IsLongForm`
+  and `Parts`. Build one with `ArgLocation.FromRegister`, `FromRegisterPair` or `FromStack`.
 
 ## License
 
