@@ -21,7 +21,7 @@ def _read_setting(variable: str, prop: str) -> Path | None:
 
 SAMPLES_DIR = _read_setting("IDBPARSER_SAMPLES", "IdbParserSamples")
 WORK = _read_setting("IDBPARSER_WORK", "IdbParserWork") or (SAMPLES_DIR.parent if SAMPLES_DIR else None)
-P5R_MAIN = _read_setting("IDBPARSER_P5R_MAIN", "IdbParserP5rMain")
+MAIN_DB = _read_setting("IDBPARSER_MAIN_DB", "IdbParserMainDb")
 IDBDUMP = Path(os.environ["IDBDUMP"]) if "IDBDUMP" in os.environ else WORK / "idbdump/idbdump" if WORK else None
 
 SAMPLES = [

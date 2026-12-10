@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from conftest import P5R_MAIN, SAMPLES, WORK, find_sample, idbdump
+from conftest import MAIN_DB, SAMPLES, WORK, find_sample, idbdump
 
 import idbparser
 
@@ -87,9 +87,9 @@ def test_usercall_ground_truth() -> None:
                 assert db.get_address_type(int(ea, 16)) == declaration + ";"
 
 
-@pytest.mark.skipif(not P5R_MAIN or not P5R_MAIN.exists(), reason="IDBPARSER_P5R_MAIN not set or missing")
-def test_p5r_btl_10000() -> None:
-    with idbparser.open(P5R_MAIN) as db:
+@pytest.mark.skipif(not MAIN_DB or not MAIN_DB.exists(), reason="IDBPARSER_MAIN_DB not set or missing")
+def test_main_db_btl_10000() -> None:
+    with idbparser.open(MAIN_DB) as db:
         declaration = db.get_address_type(0x10000)
         assert declaration is not None and "@<X0>(_BYTE *a1@<X0>, __int64 a2@<X8>)" in declaration
         info = db.get_switch_info(0x2AF8)

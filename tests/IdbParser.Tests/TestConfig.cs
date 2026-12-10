@@ -6,8 +6,8 @@ namespace IdbParser.Tests;
 /// <param name="SamplesFolder">Sample databases and .til files (IDBPARSER_SAMPLES).</param>
 /// <param name="WorkFolder">Holds groundtruth/ and refs/ (IDBPARSER_WORK, default the parent of the samples folder).</param>
 /// <param name="IdaTilFolder">til folder of an IDA 9.3 install (IDBPARSER_IDA_TIL).</param>
-/// <param name="P5rMain">The p5r-main database (IDBPARSER_P5R_MAIN).</param>
-internal sealed record TestConfig(string? SamplesFolder, string? WorkFolder, string? IdaTilFolder, string? P5rMain)
+/// <param name="MainDb">The main-db database (IDBPARSER_MAIN_DB).</param>
+internal sealed record TestConfig(string? SamplesFolder, string? WorkFolder, string? IdaTilFolder, string? MainDb)
 {
     public static readonly TestConfig Current = Load();
 
@@ -25,6 +25,6 @@ internal sealed record TestConfig(string? SamplesFolder, string? WorkFolder, str
 
         string? samples = Read("IDBPARSER_SAMPLES", "IdbParserSamples");
         string? work = Read("IDBPARSER_WORK", "IdbParserWork") ?? (samples is null ? null : Path.GetDirectoryName(samples));
-        return new TestConfig(samples, work, Read("IDBPARSER_IDA_TIL", "IdbParserIdaTil"), Read("IDBPARSER_P5R_MAIN", "IdbParserP5rMain"));
+        return new TestConfig(samples, work, Read("IDBPARSER_IDA_TIL", "IdbParserIdaTil"), Read("IDBPARSER_MAIN_DB", "IdbParserMainDb"));
     }
 }

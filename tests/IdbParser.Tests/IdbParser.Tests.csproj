@@ -17,6 +17,6 @@
     <AssemblyMetadata Include="IdbParserSamples" Value="$(IdbParserSamples)" />
     <AssemblyMetadata Include="IdbParserWork" Value="$(IdbParserWork)" />
     <AssemblyMetadata Include="IdbParserIdaTil" Value="$(IdbParserIdaTil)" />
-    <AssemblyMetadata Include="IdbParserP5rMain" Value="$(IdbParserP5rMain)" />
+    <AssemblyMetadata Include="IdbParserMainDb" Value="$(IdbParserMainDb)" />
   </ItemGroup>
 </Project>

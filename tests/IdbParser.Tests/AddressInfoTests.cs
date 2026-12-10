@@ -96,24 +96,24 @@ public class AddressInfoTests
     }
 
     [Test]
-    public async Task P5rTypesDecodeAndReencode()
+    public async Task MainDbTypesDecodeAndReencode()
     {
-        string p5rMain = Samples.P5rMain;
-        if (!File.Exists(p5rMain))
-            Skip.Test($"{p5rMain} not found");
-        var rows = ReadRows("p5r-main", "types.tsv");
-        using var idb = IdbFile.Open(p5rMain);
+        string mainDb = Samples.MainDb;
+        if (!File.Exists(mainDb))
+            Skip.Test($"{mainDb} not found");
+        var rows = ReadRows("main-db", "types.tsv");
+        using var idb = IdbFile.Open(mainDb);
         await CheckTypes(idb, rows, null);
         await Assert.That(rows.Count(row => row[2].Length > 0)).IsEqualTo(117);
     }
 
     [Test]
-    public async Task P5rUsercallArgumentLocations()
+    public async Task MainDbUsercallArgumentLocations()
     {
-        string p5rMain = Samples.P5rMain;
-        if (!File.Exists(p5rMain))
-            Skip.Test($"{p5rMain} not found");
-        using var idb = IdbFile.Open(p5rMain);
+        string mainDb = Samples.MainDb;
+        if (!File.Exists(mainDb))
+            Skip.Test($"{mainDb} not found");
+        using var idb = IdbFile.Open(mainDb);
         await Assert.That(idb.PrintAddressType(0x10000, "btl_10000"))
             .IsEqualTo("__int64 __usercall btl_10000@<X0>(_BYTE *a1@<X0>, __int64 a2@<X8>);");
         var function = (FunctionType)idb.GetAddressType(0x10000)!;
@@ -122,12 +122,12 @@ public class AddressInfoTests
     }
 
     [Test]
-    public async Task P5rFunctionReturnTypeTakesNoFieldNames()
+    public async Task MainDbFunctionReturnTypeTakesNoFieldNames()
     {
-        string p5rMain = Samples.P5rMain;
-        if (!File.Exists(p5rMain))
-            Skip.Test($"{p5rMain} not found");
-        using var idb = IdbFile.Open(p5rMain);
+        string mainDb = Samples.MainDb;
+        if (!File.Exists(mainDb))
+            Skip.Test($"{mainDb} not found");
+        using var idb = IdbFile.Open(mainDb);
         var function = (FunctionType)idb.GetAddressType(0x1002270)!;
         await Assert.That(string.Join(",", function.Args.Select(a => a.Name))).IsEqualTo("result,a2,a3");
         await Assert.That(idb.PrintAddressType(0x1002270, "f")).IsEqualTo(
@@ -138,12 +138,12 @@ public class AddressInfoTests
     }
 
     [Test]
-    public async Task P5rLongDoubleTakesCompilerSize()
+    public async Task MainDbLongDoubleTakesCompilerSize()
     {
-        string p5rMain = Samples.P5rMain;
-        if (!File.Exists(p5rMain))
-            Skip.Test($"{p5rMain} not found");
-        using var idb = IdbFile.Open(p5rMain);
+        string mainDb = Samples.MainDb;
+        if (!File.Exists(mainDb))
+            Skip.Test($"{mainDb} not found");
+        using var idb = IdbFile.Open(mainDb);
         var til = idb.LocalTypes!;
         await Assert.That(til.Header.SizeLongDouble).IsEqualTo(0);
         await Assert.That(idb.Info.Compiler!.Value.SizeLongDouble).IsEqualTo((byte)16);
@@ -152,12 +152,12 @@ public class AddressInfoTests
     }
 
     [Test]
-    public async Task P5rNeonTypesAlignByName()
+    public async Task MainDbNeonTypesAlignByName()
     {
-        string p5rMain = Samples.P5rMain;
-        if (!File.Exists(p5rMain))
-            Skip.Test($"{p5rMain} not found");
-        using var idb = IdbFile.Open(p5rMain);
+        string mainDb = Samples.MainDb;
+        if (!File.Exists(mainDb))
+            Skip.Test($"{mainDb} not found");
+        using var idb = IdbFile.Open(mainDb);
         var til = idb.LocalTypes!;
         string[] quadNames =
         [
@@ -183,13 +183,13 @@ public class AddressInfoTests
     }
 
     [Test]
-    public async Task P5rSwitchesMatch()
+    public async Task MainDbSwitchesMatch()
     {
-        string p5rMain = Samples.P5rMain;
-        if (!File.Exists(p5rMain))
-            Skip.Test($"{p5rMain} not found");
-        var rows = ReadRows("p5r-main", "switches.tsv");
-        using var idb = IdbFile.Open(p5rMain);
+        string mainDb = Samples.MainDb;
+        if (!File.Exists(mainDb))
+            Skip.Test($"{mainDb} not found");
+        var rows = ReadRows("main-db", "switches.tsv");
+        using var idb = IdbFile.Open(mainDb);
         await CheckSwitches(idb, rows);
         await Assert.That(idb.TryGetSwitchInfo(0x2AF8, out var s)).IsTrue();
         await Assert.That(s.JumpTable).IsEqualTo(0x1535C70UL);
